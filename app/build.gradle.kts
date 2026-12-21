@@ -59,6 +59,16 @@ val hasDiscordSdk = discordSdkAar.isFile
 val includeX86Abis = providers.gradleProperty("includeX86Abis")
     .orNull
     ?.toBooleanStrictOrNull() == true
+val updateGithubOwner = localBuildValue("GITHUB_OWNER").ifBlank { "ProdigyV21" }
+val updateGithubRepo = localBuildValue("GITHUB_REPO").ifBlank { "ARVIO" }
+val appVersionName = providers.gradleProperty("arvioVersionName").orNull
+    ?.trim()
+    ?.takeIf { it.isNotBlank() }
+    ?: "2.6.1"
+val appVersionCode = providers.gradleProperty("arvioVersionCode").orNull
+    ?.toIntOrNull()
+    ?.takeIf { it > 0 }
+    ?: 328
 
 // Robolectric normally downloads its Android jars from Maven Central while the tests run, with
 // no retry: a single 429/5xx there failed whole test classes on CI (MusicPlaybackErrorTest, 7 Dec).
@@ -96,10 +106,10 @@ android {
         // Fire TV devices can be as low as Android 7.1 (API 25) or lower depending on model/OS.
         minSdk = 23
         targetSdk = 36
-        versionCode = 328
-        versionName = "2.6.1"
-        buildConfigField("String", "GITHUB_OWNER", "\"ProdigyV21\"")
-        buildConfigField("String", "GITHUB_REPO", "\"ARVIO\"")
+        versionCode = appVersionCode
+        versionName = appVersionName
+        buildConfigField("String", "GITHUB_OWNER", "\"${escapeBuildConfigString(updateGithubOwner)}\"")
+        buildConfigField("String", "GITHUB_REPO", "\"${escapeBuildConfigString(updateGithubRepo)}\"")
         buildConfigField("Boolean", "FEATURE_PLUGINS_ENABLED", "false")
         buildConfigField("Boolean", "PARTNER_MANAGEMENT_ENABLED", (providers.gradleProperty("partnerManagement").orNull == "true").toString())
         // Use the same resolution for generated values and release validation.
@@ -614,6 +624,17 @@ secrets {
     ignoreList.add("TELEGRAM_API_HASH")
 }
 
+fun localBuildValue(name: String): String {
+    val localPropertiesFile = rootProject.file("local.properties")
+    if (localPropertiesFile.exists()) {
+        val properties = Properties()
+        localPropertiesFile.reader(Charsets.UTF_8).use { properties.load(it) }
+        properties.getProperty(name)?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+    }
+    providers.gradleProperty(name).orNull?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+    providers.environmentVariable(name).orNull?.trim()?.takeIf { it.isNotBlank() }?.let { return it }
+    return ""
+}
 fun localSecretValue(name: String): String {
     val secretsFile = rootProject.file("secrets.properties")
     if (secretsFile.exists()) {
