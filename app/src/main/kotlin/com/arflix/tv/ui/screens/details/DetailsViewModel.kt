@@ -13,6 +13,7 @@ import com.arflix.tv.util.animeEpisodesForDisplay
 import com.arflix.tv.data.model.CastMember
 import com.arflix.tv.data.model.Episode
 import com.arflix.tv.data.model.EpisodeIdentity
+import com.arflix.tv.data.model.absoluteEpisodeNumberForVod
 import com.arflix.tv.data.model.MediaItem
 import com.arflix.tv.data.model.MediaType
 import com.arflix.tv.data.model.RecentPlayedSource
@@ -3811,6 +3812,14 @@ class DetailsViewModel @Inject constructor(
         // Passed alongside the displayed title: a provider catalogue may list
         // the title only under its original name.
         val itemOriginalTitle = _uiState.value.item?.originalTitle
+        val absoluteEpisodeNumber = _uiState.value.episodes.firstOrNull { candidate ->
+            candidate.tmdbSeasonNumber == season && candidate.tmdbEpisodeNumber == episode
+        }?.absoluteEpisodeNumberForVod()
+            ?: if (season != null && episode != null) {
+                mediaRepository.getAbsoluteEpisodeNumber(currentMediaId, season, episode)
+            } else {
+                null
+            }
 
         val vodSources = if (requestMediaType == MediaType.MOVIE) {
             streamRepository.resolveMovieVodSources(
@@ -3830,7 +3839,8 @@ class DetailsViewModel @Inject constructor(
                 tmdbId = currentMediaId,
                 tvdbId = _uiState.value.tvdbId,
                 timeoutMs = timeoutMs,
-                originalTitle = itemOriginalTitle
+                originalTitle = itemOriginalTitle,
+                absoluteEpisodeNumber = absoluteEpisodeNumber
             )
         }
         val validVodSources = vodSources.filter { !it.url.isNullOrBlank() }
