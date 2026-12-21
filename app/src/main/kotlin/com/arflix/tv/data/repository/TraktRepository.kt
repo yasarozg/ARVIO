@@ -1665,7 +1665,9 @@ class TraktRepository @Inject constructor(
         val show = watched.show
         val tmdbId = show.ids.tmdb ?: return null
         val nextEpisode = progress.nextEpisode ?: return null
-        if (progress.aired <= 0 || progress.completed >= progress.aired) return null
+        // Trakt can lag behind the broadcaster on `aired` while still returning
+        // the real next episode; the Home layer validates its air date.
+        if (progress.aired <= 0) return null
         if (!includeSpecials && nextEpisode.season == 0) return null
 
         val activityAt = progress.lastWatchedAt

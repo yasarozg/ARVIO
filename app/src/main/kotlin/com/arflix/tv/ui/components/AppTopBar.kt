@@ -167,6 +167,7 @@ fun AppTopBar(
                             item = item,
                             isFocused = isFocused && safeFocusedIndex == itemFocusIndex,
                             isSelected = selectedIndex == itemFocusIndex,
+                            hasTraktWarning = hasTraktWarning && item == SidebarItem.WATCHLIST,
                         )
                     }
                 }
@@ -177,14 +178,6 @@ fun AppTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End)
             ) {
-                if (hasTraktWarning) {
-                    Icon(
-                        imageVector = Icons.Outlined.Warning,
-                        contentDescription = stringResource(R.string.trakt_sync_warning),
-                        tint = Color(0xFFFFC107),
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
                 // Settings gear icon (no text label)
                 TopBarSettingsGear(
                     isFocused = settingsFocused,
@@ -211,6 +204,7 @@ private fun TopBarNavChip(
     item: SidebarItem,
     isFocused: Boolean,
     isSelected: Boolean,
+    hasTraktWarning: Boolean = false,
 ) {
     val accent = resolveAccentColor(fallback = Color.White)
 
@@ -281,6 +275,14 @@ private fun TopBarNavChip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+        if (hasTraktWarning) {
+            Icon(
+                imageVector = Icons.Outlined.Warning,
+                contentDescription = stringResource(R.string.trakt_sync_warning),
+                tint = Color(0xFFFFC107),
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }
 

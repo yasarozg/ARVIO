@@ -29,9 +29,12 @@ import com.arflix.tv.data.repository.MediaRepository
 import com.arflix.tv.data.repository.ProfileManager
 import com.arflix.tv.data.repository.TraktAuthUnavailable
 import com.arflix.tv.data.repository.TraktRepository
+import com.arflix.tv.data.repository.TraktSyncService
 import com.arflix.tv.data.repository.WatchHistoryEntry
 import com.arflix.tv.data.repository.WatchHistoryRepository
 import com.arflix.tv.data.repository.WatchlistRepository
+import com.arflix.tv.data.repository.WatchlistRemoteSyncOutcome
+import com.arflix.tv.data.repository.WatchlistRemoteSyncStatus
 import com.arflix.tv.data.repository.simkl.SimklAuthManager
 import com.arflix.tv.data.repository.simkl.SimklSyncService
 import com.arflix.tv.util.AppLogger
@@ -49,6 +52,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -150,7 +154,8 @@ data class WatchlistUiState(
     val lastFocusedSectionIndex: Int = 0,
     val lastFocusedItemIndex: Int = 0,
     val hasMore: Boolean = false,
-    val isLoadingMore: Boolean = false
+    val isLoadingMore: Boolean = false,
+    val remoteSyncStatus: WatchlistRemoteSyncStatus? = null
 ) {
     val isEmpty: Boolean get() = movies.isEmpty() && series.isEmpty()
     val allItems: List<MediaItem> get() = movies + series
@@ -245,6 +250,7 @@ class WatchlistViewModel @Inject constructor(
     private val watchlistRepository: WatchlistRepository,
     private val cloudSyncRepository: CloudSyncRepository,
     private val traktRepository: TraktRepository,
+    private val traktSyncService: TraktSyncService,
     private val remoteSyncManager: com.arflix.tv.data.repository.sync.RemoteSyncManager,
     private val mediaRepository: MediaRepository,
     private val homeServerRepository: HomeServerRepository,
@@ -275,6 +281,9 @@ class WatchlistViewModel @Inject constructor(
     }
     private val _uiState = MutableStateFlow(WatchlistUiState())
     val uiState: StateFlow<WatchlistUiState> = _uiState.asStateFlow()
+
+    private val _hasTraktWarning = MutableStateFlow(false)
+    val hasTraktWarning: StateFlow<Boolean> = _hasTraktWarning.asStateFlow()
 
     private val _logoUrls = MutableStateFlow<Map<String, String>>(emptyMap())
     val logoUrls: StateFlow<Map<String, String>> = _logoUrls.asStateFlow()
@@ -354,6 +363,14 @@ class WatchlistViewModel @Inject constructor(
     }
 
     init {
+        viewModelScope.launch {
+            combine(traktSyncService.syncProgress, traktRepository.connection) { progress, connection ->
+                progress.status == com.arflix.tv.data.repository.SyncStatus.ERROR ||
+                    (connection.connected && connection.reconnectRequired)
+            }
+                .distinctUntilChanged()
+                .collect { _hasTraktWarning.value = it }
+        }
         observeWatchlistChanges()
         observeCatalogsAndHomeServers()
         observeTrackerLibraries()
@@ -1393,6 +1410,9 @@ class WatchlistViewModel @Inject constructor(
 
     private fun loadWatchlistInstant() {
         sourceLoadJob = viewModelScope.launch {
+            watchlistRepository.getRemoteSyncStatus()?.let { status ->
+                _uiState.value = _uiState.value.copy(remoteSyncStatus = status)
+            }
             markSourceRefreshed(WatchlistSourceItem.MyWatchlist.id)
             val initialLocalItems = watchlistRepository.getLocalWatchlistItems().watchlistDisplayOrder().enrichWithPlaybackProgress()
             if (initialLocalItems.isNotEmpty()) {
@@ -1687,7 +1707,14 @@ class WatchlistViewModel @Inject constructor(
         return try {
             val syncResult = remoteSyncManager.getWatchlist()
             if (profileManager.getProfileIdSync() != requestedProfileId) return false
-            if (syncResult == null || !syncResult.connected) {
+            if (syncResult == null) {
+                updateRemoteSyncStatus(WatchlistRemoteSyncOutcome.NOT_CONFIGURED, detail = "No connected watchlist source")
+                false
+            } else if (syncResult.failed) {
+                updateRemoteSyncStatus(WatchlistRemoteSyncOutcome.REQUEST_FAILED, detail = "Every remote watchlist request failed")
+                false
+            } else if (!syncResult.connected) {
+                updateRemoteSyncStatus(WatchlistRemoteSyncOutcome.AUTH_REQUIRED, detail = "Remote source could not authenticate or respond")
                 false
             } else {
                 val traktItems = syncResult.items.orEmpty()
@@ -1707,7 +1734,13 @@ class WatchlistViewModel @Inject constructor(
                         fetchLogos(mergedItems)
                     }
                     runCatching { cloudSyncRepository.pushToCloud() }
+                    updateRemoteSyncStatus(
+                        if (rawCount > traktItems.size) WatchlistRemoteSyncOutcome.PARTIAL else WatchlistRemoteSyncOutcome.SUCCESS,
+                        rawCount, traktItems.size,
+                        if (rawCount > traktItems.size) "Some remote titles were unmatched or duplicated" else null
+                    )
                 } else if (rawCount == 0) {
+                    updateRemoteSyncStatus(WatchlistRemoteSyncOutcome.EMPTY, 0, 0, "Remote watchlist is empty")
                     val cachedItems = (watchlistRepository.getCachedItems().ifEmpty {
                         watchlistRepository.getWatchlistItems()
                     }).watchlistDisplayOrder().enrichWithPlaybackProgress()
@@ -1723,6 +1756,7 @@ class WatchlistViewModel @Inject constructor(
                         }
                     }
                 } else {
+                    updateRemoteSyncStatus(WatchlistRemoteSyncOutcome.PARTIAL, rawCount, 0, "Remote titles could not be matched")
                     val cachedItems = watchlistRepository.getWatchlistItems().watchlistDisplayOrder().enrichWithPlaybackProgress()
                     sourceItemsCache[WatchlistSourceItem.MyWatchlist.id] = cachedItems
                     if (_uiState.value.selectedSourceId == WatchlistSourceItem.MyWatchlist.id) {
@@ -1742,9 +1776,26 @@ class WatchlistViewModel @Inject constructor(
                 throwable = error,
                 context = watchlistDiagnosticContext("trakt_sync")
             )
+            updateRemoteSyncStatus(WatchlistRemoteSyncOutcome.REQUEST_FAILED, detail = error::class.java.simpleName)
             false
         } finally {
             traktSyncInFlight = false
+        }
+    }
+
+    private suspend fun updateRemoteSyncStatus(
+        outcome: WatchlistRemoteSyncOutcome,
+        rawCount: Int? = null,
+        mappedCount: Int? = null,
+        detail: String? = null
+    ) {
+        runCatching {
+            _uiState.value = _uiState.value.copy(
+                remoteSyncStatus = watchlistRepository.recordRemoteSyncStatus(outcome, rawCount, mappedCount, detail)
+            )
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
+            AppLogger.recordException(error, watchlistDiagnosticContext("record_remote_sync_status"))
         }
     }
 

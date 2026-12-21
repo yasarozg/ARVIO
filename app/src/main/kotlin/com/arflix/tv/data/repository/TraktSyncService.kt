@@ -615,6 +615,15 @@ class TraktSyncService @Inject constructor(
                     )
                 }
                 remoteSyncOk = ok || remoteSyncOk
+            } else if (com.arflix.tv.data.repository.sync.SyncProvider.TRAKT in writeProviders) {
+                // Keep a local watch action pending when the token is expired or unavailable.
+                // The outbox is flushed after the next successful Trakt connection/sync.
+                outboxRepository.enqueue(
+                    TraktOutboxItem(
+                        action = TraktOutboxAction.MARK_MOVIE_WATCHED,
+                        tmdbId = tmdbId
+                    )
+                )
             }
 
             // 3. Remove from Supabase watch_history (no longer in-progress)
@@ -709,6 +718,17 @@ class TraktSyncService @Inject constructor(
                     )
                 }
                 remoteSyncOk = ok || remoteSyncOk
+            } else if (com.arflix.tv.data.repository.sync.SyncProvider.TRAKT in writeProviders) {
+                // Do not lose local progress merely because the Trakt token expired.
+                outboxRepository.enqueue(
+                    TraktOutboxItem(
+                        action = TraktOutboxAction.MARK_EPISODE_WATCHED,
+                        tmdbId = showTmdbId,
+                        showTraktId = showTraktId,
+                        season = season,
+                        episode = episode
+                    )
+                )
             }
             if (traktAuth != null) {
                 val ok = try {

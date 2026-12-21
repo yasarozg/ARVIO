@@ -99,7 +99,7 @@ class RemoteSyncManager @Inject constructor(
                 }
             }
         }.awaitAll().filterNotNull()
-        if (results.isEmpty()) return@coroutineScope RemoteWatchlistResult(true, null, 0)
+        if (results.isEmpty()) return@coroutineScope RemoteWatchlistResult(false, null, 0, failed = true)
         val items = results.flatMap { it.items.orEmpty() }
             .distinctBy { it.mediaType to it.id }
         RemoteWatchlistResult(

@@ -117,6 +117,10 @@ class TraktContinueWatchingRefreshTest {
         coVerify(exactly = 1) { api.getShowProgress(any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    @Test fun nextEpisodeIsKeptWhenTraktAiredCountLagsBehind() = runBlocking {
+        assertEquals(2, repository.getContinueWatching(true).single().episode)
+    }
+
     @Test fun explicitFreshSyncDoesNotAcceptAPartiallyCachedSnapshot() = runBlocking {
         val saved = repository.getContinueWatching(true)
         coEvery { api.getPlaybackProgress(any(), any(), any(), any(), any(), any(), any()) } throws java.io.IOException("offline")

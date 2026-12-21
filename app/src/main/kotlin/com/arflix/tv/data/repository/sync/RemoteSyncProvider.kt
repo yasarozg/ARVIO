@@ -97,5 +97,6 @@ interface RemoteSyncProvider {
 data class RemoteWatchlistResult(
     val connected: Boolean,
     val items: List<MediaItem>?,
-    val rawCount: Int
+    val rawCount: Int,
+    val failed: Boolean = false
 )

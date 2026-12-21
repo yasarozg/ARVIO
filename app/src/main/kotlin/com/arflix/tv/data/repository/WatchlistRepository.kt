@@ -41,6 +41,17 @@ data class LocalWatchlistItem(
     val sourceOrder: Int = Int.MAX_VALUE
 )
 
+enum class WatchlistRemoteSyncOutcome { SUCCESS, EMPTY, PARTIAL, NOT_CONFIGURED, AUTH_REQUIRED, REQUEST_FAILED, TIMED_OUT }
+
+data class WatchlistRemoteSyncStatus(
+    val outcome: WatchlistRemoteSyncOutcome,
+    val attemptedAtMs: Long,
+    val lastSuccessfulAtMs: Long? = null,
+    val rawCount: Int? = null,
+    val mappedCount: Int? = null,
+    val detail: String? = null
+)
+
 internal fun normalizeWatchlistArtworkUrl(rawValue: String?, isBackdrop: Boolean): String? {
     val value = rawValue?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     if (
@@ -78,6 +89,7 @@ class WatchlistRepository @Inject constructor(
     // Profile-scoped DataStore key
     private fun watchlistKeyFor(profileId: String) = profileManager.profileStringKeyFor(profileId, "local_watchlist_v1")
     private fun changesKeyFor(profileId: String) = profileManager.profileStringKeyFor(profileId, "local_watchlist_changes_v1")
+    private fun remoteSyncStatusKeyFor(profileId: String) = profileManager.profileStringKeyFor(profileId, "watchlist_remote_sync_status_v1")
     private val mutationMutex = Mutex()
 
     // In-memory cache for quick lookups
@@ -102,6 +114,31 @@ class WatchlistRepository @Inject constructor(
      */
     fun getCachedItems(): List<MediaItem> =
         if (cacheProfileId == profileManager.getProfileIdSync()) _watchlistItems.value else emptyList()
+
+    suspend fun getRemoteSyncStatus(): WatchlistRemoteSyncStatus? = withContext(Dispatchers.IO) {
+        runCatching {
+            context.traktDataStore.data.first()[remoteSyncStatusKeyFor(profileManager.getProfileIdSync())]
+                ?.let { gson.fromJson(it, WatchlistRemoteSyncStatus::class.java) }
+        }.getOrNull()
+    }
+
+    suspend fun recordRemoteSyncStatus(
+        outcome: WatchlistRemoteSyncOutcome,
+        rawCount: Int? = null,
+        mappedCount: Int? = null,
+        detail: String? = null
+    ): WatchlistRemoteSyncStatus {
+        val profileId = profileManager.getProfileIdSync()
+        val now = System.currentTimeMillis()
+        val successful = outcome in setOf(WatchlistRemoteSyncOutcome.SUCCESS, WatchlistRemoteSyncOutcome.EMPTY, WatchlistRemoteSyncOutcome.PARTIAL)
+        var saved: WatchlistRemoteSyncStatus? = null
+        context.traktDataStore.edit { prefs ->
+            val previous = prefs[remoteSyncStatusKeyFor(profileId)]?.let { runCatching { gson.fromJson(it, WatchlistRemoteSyncStatus::class.java) }.getOrNull() }
+            saved = WatchlistRemoteSyncStatus(outcome, now, if (successful) now else previous?.lastSuccessfulAtMs, rawCount, mappedCount, detail?.take(160))
+            prefs[remoteSyncStatusKeyFor(profileId)] = gson.toJson(saved)
+        }
+        return requireNotNull(saved)
+    }
 
     /**
      * Load locally stored watchlist items without waiting for TMDB enrichment.
