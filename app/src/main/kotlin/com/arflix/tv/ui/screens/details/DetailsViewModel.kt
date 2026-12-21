@@ -320,11 +320,8 @@ class DetailsViewModel @Inject constructor(
         return YouTubeCollection.videoIdFromMetaId(card.addonNativeId)
     }
 
-    /**
-     * A YouTube-favorite message in the app's language. [context] is the application context,
-     * which keeps the system language (English on most TVs) rather than the profile's.
-     */
-    private fun youTubeText(resId: Int, vararg args: Any): String = runCatching {
+    /** Resolve user-facing strings with the profile's selected app language. */
+    private fun localizedText(resId: Int, vararg args: Any): String = runCatching {
         val config = android.content.res.Configuration(context.resources.configuration).apply {
             setLocale(com.arflix.tv.util.appLocale(mediaRepository.contentLanguage))
         }
@@ -894,7 +891,7 @@ class DetailsViewModel @Inject constructor(
                 val genreNames = mergedItem.genreIds.mapNotNull { id ->
                     val res = if (mediaType == MediaType.TV) com.arflix.tv.ui.components.tvGenreNameRes(id)
                         else com.arflix.tv.ui.components.movieGenreNameRes(id)
-                    res?.let { youTubeText(it) } ?: genreMap[id]
+                    res?.let { localizedText(it) } ?: genreMap[id]
                 }.take(4)
 
                 // Get language name
@@ -1719,8 +1716,8 @@ class DetailsViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(
             isInWatchlist = newInWatchlist,
             toastMessage = when {
-                isYouTubeVideo && newInWatchlist -> youTubeText(R.string.youtube_favorite_added)
-                isYouTubeVideo -> youTubeText(R.string.youtube_favorite_removed)
+                isYouTubeVideo && newInWatchlist -> localizedText(R.string.youtube_favorite_added)
+                isYouTubeVideo -> localizedText(R.string.youtube_favorite_removed)
                 newInWatchlist -> context.getString(R.string.added_to_watchlist)
                 else -> context.getString(R.string.watchlist_toast_removed)
             },
@@ -1815,7 +1812,7 @@ class DetailsViewModel @Inject constructor(
         }
         result.onFailure { error ->
             youTubeFavoriteError = (error as? CatalogException)?.let {
-                youTubeText(it.messageRes, *it.formatArgs.toTypedArray())
+                localizedText(it.messageRes, *it.formatArgs.toTypedArray())
             }
             throw error
         }
@@ -3486,7 +3483,7 @@ class DetailsViewModel @Inject constructor(
 
         return if (mediaType == MediaType.MOVIE) {
             ResumeInfo(
-                label = context.getString(R.string.continue_at, timeLabel),
+                label = localizedText(R.string.continue_at, timeLabel),
                 positionMs = seconds * 1000L
             )
         } else {
@@ -3495,7 +3492,7 @@ class DetailsViewModel @Inject constructor(
             ResumeInfo(
                 season = s,
                 episode = e,
-                label = context.getString(R.string.continue_season_episode_at, s, e, timeLabel),
+                label = localizedText(R.string.continue_season_episode_at, s, e, timeLabel),
                 positionMs = seconds * 1000L
             )
         }

@@ -5562,6 +5562,7 @@ class IptvRepository @Inject constructor(
             )
         }.getOrDefault(emptyList())
     }
+
     private fun decodeGroupOrder(prefs: Preferences): List<String> {
         if (prefs[groupOrderSchemaKey()]?.toIntOrNull() != IPTV_GROUP_ORDER_SCHEMA) return emptyList()
         val raw = prefs[groupOrderKey()].orEmpty()
