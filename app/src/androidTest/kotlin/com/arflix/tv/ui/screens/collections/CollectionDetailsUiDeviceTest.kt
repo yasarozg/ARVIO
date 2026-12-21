@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import com.arflix.tv.data.model.*
 import com.arflix.tv.di.RepositoryAccessEntryPoint
 import com.arflix.tv.util.DeviceType

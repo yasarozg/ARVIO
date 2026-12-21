@@ -46,7 +46,7 @@ class CardClearLogoDeviceTest {
         val images = imageLoader()
         compose.setContent {
             Box(Modifier.width(width.value).background(Color.Black)) {
-                CardClearLogo(url, Modifier.testTag("logo"), images)
+                CardClearLogo(url, Modifier.testTag("logo"), imageLoader = images)
             }
         }
         awaitLogo()
@@ -87,7 +87,9 @@ class CardClearLogoDeviceTest {
     private fun show(url: String) {
         val images = imageLoader()
         compose.setContent {
-            Box(Modifier.background(Color.Black)) { CardClearLogo(url, Modifier.testTag("logo"), images) }
+            Box(Modifier.background(Color.Black)) {
+                CardClearLogo(url, Modifier.testTag("logo"), imageLoader = images)
+            }
         }
         awaitLogo()
     }

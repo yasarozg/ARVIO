@@ -12,6 +12,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import com.arflix.tv.data.model.MediaItem
 import com.arflix.tv.util.DeviceType
 import com.arflix.tv.util.LocalDeviceType
