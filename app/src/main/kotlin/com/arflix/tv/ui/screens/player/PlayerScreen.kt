@@ -89,6 +89,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.VolumeMute
 import androidx.compose.material.icons.filled.VolumeUp
@@ -573,6 +574,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
 
     // Focus requesters for TV navigation
     val playButtonFocusRequester = remember { FocusRequester() }
+    val playbackSpeedButtonFocusRequester = remember { FocusRequester() }
     val trackbarFocusRequester = remember { FocusRequester() }
     val subtitleButtonFocusRequester = remember { FocusRequester() }
     val sourceButtonFocusRequester = remember { FocusRequester() }
@@ -752,6 +754,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
     var subtitlePanelFocus by remember { mutableIntStateOf(0) } // 0=lang panel, 1=track panel
     // In-player subtitle settings panel state
     var showSubtitleSettings by remember { mutableStateOf(false) }
+    var showPlaybackSpeedPanel by remember { mutableStateOf(false) }
     var showBilingualSettingsDialog by remember { mutableStateOf(false) }
     var subtitleSettingsRow by remember { mutableIntStateOf(0) }  // 0=Delay, 1=Size, 2=Vertical, 3=Bilingual
     var subtitleSyncOffsetMs by remember { mutableLongStateOf(0L) }
@@ -2495,6 +2498,21 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
         onDispose { playerEngine.release() }
     }
 
+    val playbackSpeedOptions = remember { listOf(0.5f, 1.0f, 1.25f, 1.5f, 2.0f, 3.0f, 4.0f) }
+    val applyPlaybackSpeed: (Float) -> Unit = { speed ->
+        val normalized = speed.coerceIn(playbackSpeedOptions.first(), playbackSpeedOptions.last())
+        currentPlaybackSpeed = normalized
+        exoPlayer.setPlaybackSpeed(normalized)
+        playerEngine.setPlaybackSpeed(normalized)
+    }
+    val adjustPlaybackSpeed: (Int) -> Unit = { delta ->
+        val currentIndex = playbackSpeedOptions.indexOfFirst { kotlin.math.abs(it - currentPlaybackSpeed) < 0.01f }
+            .coerceAtLeast(0)
+        applyPlaybackSpeed(
+            playbackSpeedOptions[(currentIndex + delta).coerceIn(0, playbackSpeedOptions.lastIndex)]
+        )
+    }
+
     val exitTransition = rememberPlayerExitTransition(
         animateExit = deviceType.isTouchDevice(),
         pause = { if (!playerReleased) exoPlayer.pause() },
@@ -2578,7 +2596,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
         ended = currentPlaybackState == Player.STATE_ENDED,
         enabled = hasPlaybackStarted && !args.isLiveStream && !isCasting,
         blocked = exitTransition.isExiting || nextEpisodeTransitionInProgress ||
-            showNextEpisodePrompt || showSourceMenu || showSubtitleMenu || showSubtitleSettings || uiState.error != null ||
+            showNextEpisodePrompt || showSourceMenu || showSubtitleMenu || showSubtitleSettings || showPlaybackSpeedPanel || uiState.error != null ||
             !playingCheckedRealSource(),
         waitingForNextEpisode = uiState.autoPlayNext && playbackEpisodeKey != null &&
             (nextEpisodeAirDateSource != playbackEpisodeKey || nextEpisodeAirDateResolution == NextEpisodeAirDateResolution.Pending),
@@ -3488,7 +3506,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
 
     // Auto-hide controls and return focus to container
     LaunchedEffect(showControls, isPlaying, isCasting, seekInteraction.phase) {
-        if (showControls && isPlaying && !isCasting && !seekInteraction.browsing && !showSubtitleMenu && !showSourceMenu && !showSubtitleSettings) {
+        if (showControls && isPlaying && !isCasting && !seekInteraction.browsing && !showSubtitleMenu && !showSourceMenu && !showSubtitleSettings && !showPlaybackSpeedPanel) {
             delay(5000)
             showControls = false
             // Return focus to container so it can receive key events
@@ -3528,7 +3546,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
     // AnimatedVisibility(visible = hasPlaybackStarted && showControls),
     // so the play button isn't in composition until playback begins.
     val canFocusPlaybackControls by rememberUpdatedState(
-        showControls && hasPlaybackStarted && !showSubtitleMenu && !showSourceMenu && !showSubtitleSettings && uiState.error == null
+        showControls && hasPlaybackStarted && !showSubtitleMenu && !showSourceMenu && !showSubtitleSettings && !showPlaybackSpeedPanel && uiState.error == null
     )
     LaunchedEffect(showControls, hasPlaybackStarted) {
         if (!canFocusPlaybackControls) return@LaunchedEffect
@@ -4089,6 +4107,15 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
         }
     }
 
+    BackHandler(enabled = showPlaybackSpeedPanel) {
+        showPlaybackSpeedPanel = false
+        showControls = true
+        coroutineScope.launch {
+            delay(120)
+            runCatching { playbackSpeedButtonFocusRequester.requestFocus() }
+        }
+    }
+
     BackHandler(enabled = showSubtitleSettings) {
         showSubtitleSettings = false
         showControls = true
@@ -4107,7 +4134,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
     }
 
     BackHandler(
-        enabled = !showSubtitleMenu && !showSourceMenu && !showNextEpisodePrompt && !showSubtitleSettings && uiState.error == null
+        enabled = !showSubtitleMenu && !showSourceMenu && !showNextEpisodePrompt && !showSubtitleSettings && !showPlaybackSpeedPanel && uiState.error == null
     ) {
         if (showSkipOverlay) {
             closeQuickSeekOverlay(false)
@@ -4255,7 +4282,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
                     }
 
                     if ((event.key == Key.Back || event.key == Key.Escape) &&
-                        !showSubtitleMenu && !showSourceMenu && !showNextEpisodePrompt && !showSubtitleSettings && uiState.error == null
+                        !showSubtitleMenu && !showSourceMenu && !showNextEpisodePrompt && !showSubtitleSettings && !showPlaybackSpeedPanel && uiState.error == null
                     ) {
                         if (showSkipOverlay) {
                             closeQuickSeekOverlay(false)
@@ -4299,6 +4326,24 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
                                 true
                             }
                             else -> false
+                        }
+                    }
+
+                    // Handle playback speed panel
+                    if (showPlaybackSpeedPanel) {
+                        return@onKeyEvent when (event.key) {
+                            Key.DirectionLeft -> { adjustPlaybackSpeed(-1); true }
+                            Key.DirectionRight -> { adjustPlaybackSpeed(1); true }
+                            Key.Back, Key.Escape -> {
+                                showPlaybackSpeedPanel = false
+                                showControls = true
+                                coroutineScope.launch {
+                                    delay(120)
+                                    runCatching { playbackSpeedButtonFocusRequester.requestFocus() }
+                                }
+                                true
+                            }
+                            else -> true
                         }
                     }
 
@@ -4977,9 +5022,7 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
                     }
                 },
                 onSelectPlaybackSpeed = { speed ->
-                    currentPlaybackSpeed = speed
-                    exoPlayer.setPlaybackSpeed(speed)
-                    playerEngine.setPlaybackSpeed(speed)
+                    applyPlaybackSpeed(speed)
                 },
                 onSkipIntro = {
                     val end = uiState.activeSkipInterval?.endMs
@@ -5442,12 +5485,30 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
                             if (!isTouchDevice) {
                                 Spacer(modifier = Modifier.width(gap))
 
+                                // Playback speed — frequently used on TV, so keep it beside play.
+                                PlayerIconButton(icon = Icons.Default.Speed, contentDescription = stringResource(R.string.mplayer_playback_speed),
+                                    focusRequester = playbackSpeedButtonFocusRequester, size = smallBtn, iconSize = smallIcon,
+                                    onFocusChanged = {},
+                                    onClick = {
+                                        showPlaybackSpeedPanel = true
+                                        showControls = true
+                                        coroutineScope.launch {
+                                            delay(50)
+                                            runCatching { containerFocusRequester.requestFocus() }
+                                        }
+                                    },
+                                    onLeftKey = { playButtonFocusRequester.requestFocus() },
+                                    onRightKey = { forwardButtonFocusRequester.requestFocus() },
+                                    onDownKey = { trackbarFocusRequester.requestFocus() })
+
+                                Spacer(modifier = Modifier.width(gap))
+
                                 // Forward 10s - own focus requester
                                 PlayerIconButton(icon = Icons.Default.Forward10, contentDescription = stringResource(R.string.player_cd_forward),
                                     focusRequester = forwardButtonFocusRequester, size = midBtn, iconSize = midIcon,
                                     onFocusChanged = {},
                                     onClick = { skipWithoutPreview(10_000L) },
-                                    onLeftKey = { playButtonFocusRequester.requestFocus() },
+                                    onLeftKey = { playbackSpeedButtonFocusRequester.requestFocus() },
                                     onRightKey = { aspectButtonFocusRequester.requestFocus() },
                                     onDownKey = { trackbarFocusRequester.requestFocus() })
 
@@ -5695,6 +5756,19 @@ private fun PlayerScreenContent(args: PlayerScreenArgs, viewModel: PlayerViewMod
                         showSubtitleSettings = false
                         showBilingualSettingsDialog = true
                     },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showPlaybackSpeedPanel && hasPlaybackStarted,
+                enter = fadeIn(animTween(150)),
+                exit = fadeOut(animTween(150)),
+                modifier = Modifier.align(Alignment.Center).zIndex(8f)
+            ) {
+                PlayerPlaybackSpeedPanel(
+                    currentSpeed = currentPlaybackSpeed,
+                    onDecrease = { adjustPlaybackSpeed(-1) },
+                    onIncrease = { adjustPlaybackSpeed(1) },
                 )
             }
 
@@ -8416,6 +8490,15 @@ internal fun PlayerMetadataChrome(
     }
     val metaLine = buildPlaybackBaseMetaLine(uiState, mediaType, seasonNumber, episodeNumber)
     val selectedStream = uiState.selectedStream
+    // Use the exact name shown in Sources. IPTV/VOD providers often put the useful episode
+    // identity in this field rather than in the metadata title.
+    val selectedSourceName = sequenceOf(
+        selectedStream?.source,
+        selectedStream?.behaviorHints?.filename,
+        selectedStream?.addonTitle,
+        selectedStream?.rawLabel
+    ).mapNotNull { it?.trim()?.takeIf(String::isNotBlank) }
+        .firstOrNull()
     val streamSizeLabel = selectedStream?.let { formatStreamSizeInGb(it) }
     val hasQualityBadges = selectedStream?.let { buildPlaybackBadges(it).isNotEmpty() } == true
     val overview = playerPauseOverview(
@@ -8424,9 +8507,9 @@ internal fun PlayerMetadataChrome(
     val logoHeight = 44.dp
     val logoWidth = 230.dp
     val chromeHeight = when {
-        isPaused && overview.isNotBlank() -> 138.dp
-        isPaused -> 104.dp
-        else -> 86.dp
+        isPaused && overview.isNotBlank() -> 158.dp
+        isPaused -> 124.dp
+        else -> 106.dp
     }
 
     Row(
@@ -8476,6 +8559,16 @@ internal fun PlayerMetadataChrome(
                         fontWeight = FontWeight.Bold
                     ),
                     color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (!selectedSourceName.isNullOrBlank()) {
+                Text(
+                    text = selectedSourceName,
+                    style = ArflixTypography.body.copy(fontSize = 13.sp),
+                    color = TextPrimary.copy(alpha = 0.82f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -8592,6 +8685,46 @@ private object PlayerScreenRegexes {
     val BRACKET_REGEX = Regex("^\\[[^]]+]")
     val MULTI_SPACE_REGEX = Regex("\\s+")
     val SIZE_REGEX = Regex("""(\d+(?:\.\d+)?)\s*(TIB|GIB|MIB|KIB|TB|GB|MB|KB)""")
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun PlayerPlaybackSpeedPanel(
+    currentSpeed: Float,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+) {
+    val accent = LocalAccentColorOverride.current ?: Color.White
+    val speedLabel = if (currentSpeed % 1f == 0f) {
+        "${currentSpeed.toInt()}x"
+    } else {
+        "${currentSpeed}x"
+    }
+
+    Column(
+        modifier = Modifier
+            .width(280.dp)
+            .background(Color.Black.copy(alpha = 0.92f), RoundedCornerShape(16.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.mplayer_playback_speed),
+            style = ArflixTypography.sectionTitle.copy(fontSize = 16.sp),
+            color = Color.White,
+            modifier = Modifier.padding(bottom = 6.dp)
+        )
+        PlayerSubtitleSettingRow(
+            label = stringResource(R.string.mplayer_playback_speed),
+            value = speedLabel,
+            selected = true,
+            accent = accent,
+            onClick = {},
+            onDecrease = onDecrease,
+            onIncrease = onIncrease,
+        )
+    }
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
