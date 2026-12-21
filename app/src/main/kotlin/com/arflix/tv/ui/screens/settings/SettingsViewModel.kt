@@ -5092,7 +5092,7 @@ class SettingsViewModel @Inject constructor(
     fun syncCloudStateToLocal(silent: Boolean = false) {
         if (!_uiState.value.isLoggedIn) return
         viewModelScope.launch {
-            restoreCloudStateToLocalInternal(silent = silent)
+            restoreCloudStateToLocalInternal(silent = silent, manualRequest = true)
         }
     }
 
@@ -5163,7 +5163,8 @@ class SettingsViewModel @Inject constructor(
             var restoreResult = withTimeoutOrNull(30_000L) {
                 restoreCloudStateToLocalInternal(
                     silent = true,
-                    pushPendingLocalFirst = false
+                    pushPendingLocalFirst = false,
+                    manualRequest = true
                 )
             } ?: CloudRestoreResult.FAILED
 
@@ -5172,7 +5173,8 @@ class SettingsViewModel @Inject constructor(
                 restoreResult = withTimeoutOrNull(30_000L) {
                     restoreCloudStateToLocalInternal(
                         silent = true,
-                        pushPendingLocalFirst = false
+                        pushPendingLocalFirst = false,
+                        manualRequest = true
                     )
                 } ?: CloudRestoreResult.FAILED
             }
@@ -5281,7 +5283,8 @@ class SettingsViewModel @Inject constructor(
             val restoreResult = withTimeoutOrNull(30_000L) {
                 restoreCloudStateToLocalInternal(
                     silent = true,
-                    pushPendingLocalFirst = false
+                    pushPendingLocalFirst = false,
+                    manualRequest = true
                 )
             } ?: CloudRestoreResult.FAILED
 
@@ -5318,9 +5321,13 @@ class SettingsViewModel @Inject constructor(
 
     private suspend fun restoreCloudStateToLocalInternal(
         silent: Boolean,
-        pushPendingLocalFirst: Boolean = true
+        pushPendingLocalFirst: Boolean = true,
+        manualRequest: Boolean = false
     ): CloudRestoreResult {
-        return when (cloudSyncRepository.pullFromCloud(pushPendingLocalFirst = pushPendingLocalFirst)) {
+        return when (cloudSyncRepository.pullFromCloud(
+            pushPendingLocalFirst = pushPendingLocalFirst,
+            manualRequest = manualRequest
+        )) {
             CloudSyncRepository.RestoreResult.RESTORED -> {
                 loadSettings()
                 runCatching { launcherContinueWatchingRepository.refreshForCurrentProfile() }

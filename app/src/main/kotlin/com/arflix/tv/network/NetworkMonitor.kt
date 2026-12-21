@@ -59,6 +59,12 @@ class NetworkMonitor @Inject constructor(
     val isConnected: Boolean
         get() = checkNetworkConnectivity()
 
+    /** Whether Android routes the active default network through a VPN. */
+    val isVpnActive: Boolean
+        get() = connectivityManager
+            .getNetworkCapabilities(connectivityManager.activeNetwork)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+
     /**
      * True for any network with internet capability, validated or not, so a LAN-only
      * setup still counts while a reconnect waits for a network.

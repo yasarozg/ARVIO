@@ -88,6 +88,7 @@ import java.text.Normalizer
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.util.Locale
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -441,6 +442,8 @@ data class IptvCloudProfileState(
     val sortOrder: String = "provider",
     val playlists: List<IptvPlaylistEntry> = emptyList(),
     val tvSession: IptvTvSessionState = IptvTvSessionState(),
+    val credentialsExcluded: Boolean = false,
+    val epgSourcesExcluded: Boolean = false,
     /**
      * Manual channel order inside a category, set from ARVIO Web Settings:
      * `"<playlistId>|<group>"` -> channel ids, listed channels first. Channels
@@ -1895,6 +1898,12 @@ class IptvRepository @Inject constructor(
             decodeLockedGroups(prefs)
         }
 
+    /** Playlist-scoped groups that may start only while a VPN is active. */
+    fun observeVpnRequiredGroups(): Flow<List<String>> =
+        profileManager.activeProfileId.combine(context.settingsDataStore.data) { _, prefs ->
+            decodeVpnRequiredGroups(prefs)
+        }
+
     fun observeGroupOrder(): Flow<List<String>> =
         profileManager.activeProfileId.combine(context.settingsDataStore.data) { _, prefs ->
             decodeGroupOrder(prefs)
@@ -2301,6 +2310,38 @@ class IptvRepository @Inject constructor(
         if (trimmed.isBlank()) return ""
         val decoded = decodeLegacyBase64Url(trimmed)
         return normalizeIptvInput(decoded ?: trimmed)
+    }
+
+    /** Removes credentials from a cloud copy while retaining a reusable server endpoint. */
+    internal fun redactIptvCredentialsForCloud(raw: String): String {
+        val normalized = raw.trim()
+        if (normalized.isBlank()) return ""
+        val parsed = normalized.toHttpUrlOrNull() ?: return normalized
+        val sensitiveNames = setOf("username", "user", "uname", "password", "pass", "pwd")
+        val hasSensitiveQuery = parsed.queryParameterNames.any { it.lowercase(Locale.US) in sensitiveNames }
+        val hasUserInfo = parsed.username.isNotBlank() || parsed.password.isNotBlank()
+        val isXtreamEndpoint = parsed.encodedPath.endsWith("/get.php", ignoreCase = true) ||
+            parsed.encodedPath.endsWith("/player_api.php", ignoreCase = true) ||
+            parsed.encodedPath.endsWith("/xmltv.php", ignoreCase = true)
+        if (!hasSensitiveQuery && !hasUserInfo && !isXtreamEndpoint) return normalized
+
+        val builder = parsed.newBuilder().username("").password("")
+        parsed.queryParameterNames
+            .filter { it.lowercase(Locale.US) in sensitiveNames }
+            .forEach(builder::removeAllQueryParameters)
+        val redacted = builder.build()
+        return if (isXtreamEndpoint) redacted.toXtreamBaseUrl() else redacted.toString()
+    }
+
+    private fun preserveLocalIptvCredentials(cloudUrl: String, localUrl: String?): String {
+        val local = localUrl?.trim().orEmpty()
+        if (local.isBlank() || redactIptvCredentialsForCloud(local) == local) return cloudUrl
+        val cloudEndpoint = cloudUrl.toHttpUrlOrNull() ?: return cloudUrl
+        val localEndpoint = local.toHttpUrlOrNull() ?: return cloudUrl
+        val sameEndpoint = cloudEndpoint.scheme.equals(localEndpoint.scheme, ignoreCase = true) &&
+            cloudEndpoint.host.equals(localEndpoint.host, ignoreCase = true) &&
+            cloudEndpoint.port == localEndpoint.port
+        return if (sameEndpoint) local else cloudUrl
     }
 
     /**
@@ -3177,6 +3218,20 @@ class IptvRepository @Inject constructor(
         invalidationBus.markDirty(CloudSyncScope.IPTV, profileManager.getProfileIdSync(), "toggle locked group")
     }
 
+    suspend fun toggleVpnRequiredGroup(playlistId: String, groupName: String) {
+        val sourceId = playlistId.trim()
+        val group = groupName.trim()
+        if (sourceId.isEmpty() || group.isEmpty()) return
+        val key = PlaylistGroupKey.build(sourceId, group)
+        editLocalIptvSettings { prefs ->
+            val existing = decodeVpnRequiredGroups(prefs).toMutableList()
+            if (!existing.remove(key)) existing.add(key)
+            if (existing.isEmpty()) prefs.remove(vpnRequiredGroupsKey())
+            else prefs[vpnRequiredGroupsKey()] = gson.toJson(existing.distinct())
+        }
+        invalidationBus.markDirty(CloudSyncScope.IPTV, profileManager.getProfileIdSync(), "toggle VPN-required group")
+    }
+
     /**
      * Show or hide all groups of a playlist in one operation. Used by the
      * "show all / hide all" bulk toggle in the categories screen. A group is
@@ -3222,6 +3277,11 @@ class IptvRepository @Inject constructor(
                 .filterNot { PlaylistGroupKey(it).playlistId == trimmedId }
             if (retainedLocked.isEmpty()) prefs.remove(lockedGroupsKey())
             else prefs[lockedGroupsKey()] = gson.toJson(retainedLocked)
+
+            val retainedVpnRequired = decodeVpnRequiredGroups(prefs)
+                .filterNot { PlaylistGroupKey(it).playlistId == trimmedId }
+            if (retainedVpnRequired.isEmpty()) prefs.remove(vpnRequiredGroupsKey())
+            else prefs[vpnRequiredGroupsKey()] = gson.toJson(retainedVpnRequired)
 
             val retainedOrder = decodeGroupOrder(prefs)
                 .filterNot { PlaylistGroupKey(it).playlistId == trimmedId }
@@ -5376,6 +5436,10 @@ class IptvRepository @Inject constructor(
     private fun lockedGroupsKey(): Preferences.Key<String> = profileManager.profileStringKey("iptv_locked_groups")
     private fun lockedGroupsKeyFor(profileId: String): Preferences.Key<String> =
         profileManager.profileStringKeyFor(profileId, "iptv_locked_groups")
+    private fun vpnRequiredGroupsKey(): Preferences.Key<String> =
+        profileManager.profileStringKey("iptv_vpn_required_groups")
+    private fun vpnRequiredGroupsKeyFor(profileId: String): Preferences.Key<String> =
+        profileManager.profileStringKeyFor(profileId, "iptv_vpn_required_groups")
     private fun groupOrderKey(): Preferences.Key<String> = profileManager.profileStringKey("iptv_group_order")
     private fun groupOrderKeyFor(profileId: String): Preferences.Key<String> =
         profileManager.profileStringKeyFor(profileId, "iptv_group_order")
@@ -5482,6 +5546,22 @@ class IptvRepository @Inject constructor(
         }.getOrDefault(emptyList())
     }
 
+    private fun decodeVpnRequiredGroups(prefs: Preferences): List<String> =
+        decodeVpnRequiredGroups(prefs[vpnRequiredGroupsKey()].orEmpty())
+
+    private fun decodeVpnRequiredGroups(raw: String, validSourceIds: Set<String> = emptySet()): List<String> {
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val type = TypeToken.getParameterized(List::class.java, String::class.java).type
+            StalkerPortalSupport.normalizePlaylistGroupKeys(
+                gson.fromJson<List<String>>(raw, type).orEmpty()
+                    .map { it.trim() }
+                    .filter { '|' in it }
+                    .distinct(),
+                validSourceIds,
+            )
+        }.getOrDefault(emptyList())
+    }
     private fun decodeGroupOrder(prefs: Preferences): List<String> {
         if (prefs[groupOrderSchemaKey()]?.toIntOrNull() != IPTV_GROUP_ORDER_SCHEMA) return emptyList()
         val raw = prefs[groupOrderKey()].orEmpty()
@@ -5618,6 +5698,13 @@ class IptvRepository @Inject constructor(
             prefs[guideOffsetsKeyFor(safeProfileId)].orEmpty(),
         )
         val playlists = decodePlaylists(playlistsRaw)
+        val cloudPlaylists = playlists.map { playlist ->
+            playlist.copy(
+                m3uUrl = redactIptvCredentialsForCloud(playlist.m3uUrl),
+                epgUrl = "",
+                epgUrls = emptyList()
+            )
+        }
         val stalkerPortals = readStalkerPortalsFor(prefs, safeProfileId)
         val validSourceIds = buildSet {
             playlists.forEach { add(it.id) }
@@ -5627,8 +5714,8 @@ class IptvRepository @Inject constructor(
         val legacyM3uUrl = normalizeStoredIptvUrl(decryptConfigValue(prefs[m3uUrlKeyFor(safeProfileId)].orEmpty()))
         val legacyEpgUrls = normalizeStoredEpgInputs(decryptConfigValue(prefs[epgUrlKeyFor(safeProfileId)].orEmpty()))
         return IptvCloudProfileState(
-            m3uUrl = primary?.m3uUrl ?: legacyM3uUrl,
-            epgUrl = primary?.epgUrl ?: legacyEpgUrls.firstOrNull().orEmpty(),
+            m3uUrl = redactIptvCredentialsForCloud(primary?.m3uUrl ?: legacyM3uUrl),
+            epgUrl = "",
             stalkerPortals = stalkerPortals,
             favoriteGroups = decodeFavoriteGroups(prefs[favoriteGroupsKeyFor(safeProfileId)].orEmpty()),
             favoriteChannels = decodeFavoriteChannels(prefs[favoriteChannelsKeyFor(safeProfileId)].orEmpty()),
@@ -5661,13 +5748,15 @@ class IptvRepository @Inject constructor(
             } else emptyList(),
             groupOrderSchema = IPTV_GROUP_ORDER_SCHEMA,
             sortOrder = normalizeIptvSortOrder(prefs[sortOrderKeyFor(safeProfileId)]),
-            playlists = playlists,
+            playlists = cloudPlaylists,
             tvSession = decodeTvSessionState(tvSessionRaw),
             channelOrder = decodeChannelOrder(channelOrderRaw),
             groupNames = decodeGroupNames(groupNamesRaw),
             guideSources = guideFixes.sources,
             guideOffsets = guideFixes.offsetMinutes.mapValues { it.value.toDouble() },
-            startLastChannel = prefs[startLastChannelKeyFor(safeProfileId)] == "true"
+            startLastChannel = prefs[startLastChannelKeyFor(safeProfileId)] == "true",
+            credentialsExcluded = true,
+            epgSourcesExcluded = true
         )
     }
 
@@ -5679,8 +5768,28 @@ class IptvRepository @Inject constructor(
         val safeProfileId = profileId.trim().ifBlank { "default" }
         val previousState = exportCloudConfigForProfile(safeProfileId)
         if (previousState == state) return false
-        val normalizedM3u = normalizeStoredIptvUrl(state.m3uUrl)
-        val normalizedEpgUrls = normalizeStoredEpgInputs(state.epgUrl)
+        val localPrefs = context.settingsDataStore.data.first()
+        val localPlaylists = decodePlaylists(localPrefs[playlistsKeyFor(safeProfileId)].orEmpty())
+        val localPrimary = localPlaylists.firstOrNull()
+        val localM3u = localPrimary?.m3uUrl
+            ?: normalizeStoredIptvUrl(decryptConfigValue(localPrefs[m3uUrlKeyFor(safeProfileId)].orEmpty()))
+        val cloudM3u = redactIptvCredentialsForCloud(state.m3uUrl)
+        val normalizedM3u = normalizeStoredIptvUrl(
+            if (state.credentialsExcluded) preserveLocalIptvCredentials(cloudM3u, localM3u) else state.m3uUrl
+        )
+        val localEpgUrls = localPrimary?.let { playlist ->
+            buildList {
+                add(playlist.epgUrl)
+                addAll(playlist.epgUrls)
+            }
+        }.orEmpty().ifEmpty {
+            normalizeStoredEpgInputs(decryptConfigValue(localPrefs[epgUrlKeyFor(safeProfileId)].orEmpty()))
+        }
+        val normalizedEpgUrls = if (state.epgSourcesExcluded) {
+            localEpgUrls.flatMap(::normalizeStoredEpgInputs).filter { it.isNotBlank() }.distinct()
+        } else {
+            normalizeStoredEpgInputs(state.epgUrl)
+        }
         val normalizedEpg = normalizedEpgUrls.firstOrNull().orEmpty()
         val importedStalkerPortals = runCatching { state.stalkerPortals }
             .getOrNull()
@@ -5695,11 +5804,28 @@ class IptvRepository @Inject constructor(
             importedStalkerPortals,
             MAX_STALKER_PORTALS,
         )
+        val localPlaylistsById = localPlaylists.associateBy { it.id }
         val normalizedPlaylists = repairIptvPlaylistIds(state.playlists.mapIndexed { index, playlist ->
-            normalizePlaylistEntry(playlist, index)
+            val cloudUrl = redactIptvCredentialsForCloud(playlist.m3uUrl)
+            val local = localPlaylistsById[playlist.id]
+                ?: localPlaylists.firstOrNull { candidate ->
+                    preserveLocalIptvCredentials(cloudUrl, candidate.m3uUrl) == candidate.m3uUrl
+                }
+                ?: localPlaylists.getOrNull(index)
+            val safePlaylist = if (state.credentialsExcluded) {
+                playlist.copy(
+                    m3uUrl = preserveLocalIptvCredentials(cloudUrl, local?.m3uUrl),
+                    epgUrl = local?.epgUrl.orEmpty(),
+                    epgUrls = local?.epgUrls.orEmpty()
+                )
+            } else {
+                playlist
+            }
+            normalizePlaylistEntry(safePlaylist, index)
         }.filterNotNull().take(MAX_IPTV_PLAYLISTS))
         val effectivePlaylists = normalizedPlaylists.ifEmpty {
-            if (normalizedM3u.isBlank()) emptyList() else listOf(
+            if (state.credentialsExcluded && localPlaylists.isNotEmpty()) localPlaylists
+            else if (normalizedM3u.isBlank()) emptyList() else listOf(
                 IptvPlaylistEntry(
                     id = "list_1",
                     name = "List 1",
@@ -5709,6 +5835,12 @@ class IptvRepository @Inject constructor(
                 )
             )
         }
+        Log.i(
+            "CloudSync",
+            "IPTV restore profile=$safeProfileId cloudPlaylists=${state.playlists.size} " +
+                "localPlaylists=${localPlaylists.size} effectivePlaylists=${effectivePlaylists.size} " +
+                "credentialsExcluded=${state.credentialsExcluded} epgSourcesExcluded=${state.epgSourcesExcluded}"
+        )
         val sourcesChanged = previousState.m3uUrl != normalizedM3u || previousState.epgUrl != normalizedEpg ||
             previousState.playlists != effectivePlaylists || previousState.stalkerPortals != normalizedStalkerPortals
         val validSourceIds = buildSet {
@@ -7201,8 +7333,35 @@ class IptvRepository @Inject constructor(
      * search came back empty.
      */
     suspend fun hasVodSearchProviders(allowedProviderIds: Set<String>? = null): Boolean = withContext(Dispatchers.IO) {
-        if (!isVodSearchEnabled()) return@withContext false
-        hasVodSearchProviders(observeConfig().first(), allowedProviderIds)
+        val searchEnabled = isVodSearchEnabled()
+        if (!searchEnabled) {
+            Log.w(VOD_MATCH_LOG_TAG, "provider_check searchEnabled=false allowed=${allowedProviderIds?.size ?: -1}")
+            return@withContext false
+        }
+        val config = observeConfig().first()
+        val result = hasVodSearchProviders(config, allowedProviderIds)
+        Log.i(VOD_MATCH_LOG_TAG, vodProviderDiagnostics(config, allowedProviderIds, result))
+        result
+    }
+
+    private fun vodProviderDiagnostics(
+        config: IptvConfig,
+        allowedProviderIds: Set<String>?,
+        result: Boolean
+    ): String {
+        val active = activePlaylists(config)
+        val scoped = streamProviderConfig(config, allowedProviderIds)
+        val scopedPlaylists = activePlaylists(scoped)
+        val playlistInfo = active.map { playlist ->
+            val providerId = "iptv_playlist:${playlist.id}"
+            val credentialFound = resolveXtreamCredentials(playlist) != null
+            "${playlist.id}(enabled=${playlist.enabled},vod=${playlist.importVod ?: true},series=${playlist.importSeries ?: true},credential=$credentialFound,allowed=${allowedProviderIds == null || providerId in allowedProviderIds})"
+        }.joinToString(",")
+        val portalInfo = activeStalkerPortals(config).joinToString(",") { portal ->
+            val providerId = "iptv_stalker:${portal.id}"
+            "${portal.id}(enabled=${portal.enabled},vod=${portal.importVod ?: true},series=${portal.importSeries ?: true},allowed=${allowedProviderIds == null || providerId in allowedProviderIds})"
+        }
+        return "provider_check result=$result allowed=${allowedProviderIds?.joinToString("|") ?: "all"} activePlaylists=${active.size} scopedPlaylists=${scopedPlaylists.size} playlists=[$playlistInfo] portals=[$portalInfo]"
     }
 
     /** The part of [hasVodSearchProviders] that depends only on the config. */
@@ -7224,7 +7383,10 @@ class IptvRepository @Inject constructor(
         allowedProviderIds: Set<String>? = null
     ): List<StreamSource> {
         return withContext(Dispatchers.IO) {
-            if (!isVodSearchEnabled()) return@withContext emptyList()
+            if (!isVodSearchEnabled()) {
+                Log.w(VOD_MATCH_LOG_TAG, "movie_lookup skipped searchEnabled=false")
+                return@withContext emptyList()
+            }
             val config = streamProviderConfig(observeConfig().first(), allowedProviderIds)
             val hiddenMovieKeys = observeHiddenStalkerCategories(StalkerCatalogKind.MOVIES).first()
             val xtreamSources = xtreamProvidersForVodImport(config)
@@ -8398,11 +8560,29 @@ class IptvRepository @Inject constructor(
         allowedProviderIds: Set<String>? = null
     ): List<StreamSource> {
         return withContext(Dispatchers.IO) {
-            if (!isVodSearchEnabled()) return@withContext emptyList()
-            val config = streamProviderConfig(observeConfig().first(), allowedProviderIds)
+            if (!isVodSearchEnabled()) {
+                Log.w(VOD_MATCH_LOG_TAG, "episode_lookup skipped searchEnabled=false season=$season episode=$episode")
+                return@withContext emptyList()
+            }
+            val rawConfig = observeConfig().first()
+            val config = streamProviderConfig(rawConfig, allowedProviderIds)
+            Log.i(
+                VOD_MATCH_LOG_TAG,
+                "episode_lookup season=$season episode=$episode imdb=${imdbId?.isNotBlank() == true} " +
+                    "tmdb=${tmdbId != null} allowed=${allowedProviderIds?.joinToString("|") ?: "all"} " +
+                    vodProviderDiagnostics(rawConfig, allowedProviderIds, result = true)
+            )
             val hiddenSeriesKeys = observeHiddenStalkerCategories(StalkerCatalogKind.SERIES).first()
             val hiddenMovieKeys = observeHiddenStalkerCategories(StalkerCatalogKind.MOVIES).first()
-            val xtreamSources = xtreamProvidersForSeriesImport(config)
+            val seriesProviders = xtreamProvidersForSeriesImport(config)
+            val stalkerProviders = activeStalkerSeriesPortals(config)
+            Log.i(
+                VOD_MATCH_LOG_TAG,
+                "episode_providers xtream=${seriesProviders.size} stalker=${stalkerProviders.size} " +
+                    "seriesImport=${seriesProviders.joinToString(",") { it.sourceId }} " +
+                    "stalkerImport=${stalkerProviders.joinToString(",") { it.id }}"
+            )
+            val xtreamSources = seriesProviders
                 .flatMap { provider ->
                     runCatching {
                         findEpisodeVodSourcesForCredentials(

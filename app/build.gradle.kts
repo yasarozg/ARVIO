@@ -4,6 +4,7 @@ import java.security.MessageDigest
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
+import org.gradle.api.tasks.testing.Test
 
 plugins {
     id("com.android.application")
@@ -707,6 +708,20 @@ tasks.configureEach {
         )
     ) {
         dependsOn(validateReleaseCloudSecrets)
+    }
+}
+
+// Fast regression gate for the behaviour that belongs to this fork. Keep this
+// separate from upstream's full suite so an upstream migration can validate the
+// fork contract after each port without waiting for every variant/test class.
+afterEvaluate {
+    val sideloadDebugUnitTest = tasks.named<Test>("testSideloadDebugUnitTest")
+    tasks.register<Test>("testArvioForkRegression") {
+        group = "verification"
+        description = "Runs only ARVIO fork regression unit tests."
+        testClassesDirs = sideloadDebugUnitTest.get().testClassesDirs
+        classpath = sideloadDebugUnitTest.get().classpath
+        include("com/arflix/tv/fork/**")
     }
 }
 

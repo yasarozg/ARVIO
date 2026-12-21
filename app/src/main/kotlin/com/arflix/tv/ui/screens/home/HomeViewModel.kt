@@ -32,6 +32,7 @@ import com.arflix.tv.data.repository.MediaRepository
 import com.arflix.tv.data.repository.PersonalListsRepository
 import com.arflix.tv.ui.components.PersonalListPicker
 import com.arflix.tv.network.OkHttpProvider
+import com.arflix.tv.network.NetworkMonitor
 import com.arflix.tv.network.TmdbPriorityDispatcher
 import com.arflix.tv.network.withIptvProviderRequestGuard
 import com.arflix.tv.network.TmdbPriorityDispatcher.Priority
@@ -50,6 +51,8 @@ import com.arflix.tv.data.repository.StreamRepository
 import com.arflix.tv.data.repository.IptvPlaybackTarget
 import com.arflix.tv.data.repository.IptvPlaybackUrlResolver
 import com.arflix.tv.data.repository.IptvRepository
+import com.arflix.tv.data.repository.StalkerPortalSupport
+import com.arflix.tv.ui.screens.tv.canPlayIptvChannel
 import com.arflix.tv.data.repository.HomeServerRepository
 import com.arflix.tv.data.repository.CloudSyncStatus
 import com.arflix.tv.data.repository.CollectionTemplateManifest
@@ -450,6 +453,7 @@ class HomeViewModel @Inject constructor(
     private val youTubeExtractor: com.arflix.tv.data.api.InAppYouTubeExtractor,
     private val personalListsRepository: PersonalListsRepository,
     private val kidsContentFilter: KidsContentFilter,
+    private val networkMonitor: NetworkMonitor,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
     /** "Add to list" from the context menu; the result shows as a Home toast. */
@@ -682,6 +686,9 @@ class HomeViewModel @Inject constructor(
     // Bumped when [resolveIptvChannels] adds channels, so the hero re-reads its stream URL.
     private val _iptvChannelsVersion = MutableStateFlow(0)
     val iptvChannelsVersion: StateFlow<Int> = _iptvChannelsVersion.asStateFlow()
+    private val _vpnRequiredGroups = MutableStateFlow<List<String>>(emptyList())
+    val vpnRequiredGroups: StateFlow<List<String>> = _vpnRequiredGroups.asStateFlow()
+    val previewNetworkState: StateFlow<Boolean> = networkMonitor.connectionState
     private val _sportsHomeRows = MutableStateFlow<List<Category>>(emptyList())
     val sportsHomeRows: StateFlow<List<Category>> = combine(
         _sportsHomeRows,
@@ -1300,6 +1307,20 @@ class HomeViewModel @Inject constructor(
 
     /** The playlist's request headers for an IPTV MediaItem's channel (Referer, User-Agent...). */
     fun getIptvRequestHeaders(itemId: Int): Map<String, String> = iptvChannelMap[itemId]?.requestHeaders.orEmpty()
+    /**
+     * Home's silent live preview must obey the same VPN category rule as actual Live TV
+     * playback. Unlike Live TV, Home deliberately does not open a blocking dialog while the
+     * user is only moving focus across cards.
+     */
+    fun canPreviewIptvChannel(itemId: Int): Boolean {
+        val channel = iptvChannelMap[itemId] ?: return false
+        return canPlayIptvChannel(
+            channelId = channel.id,
+            groupName = channel.group,
+            vpnRequiredGroups = _vpnRequiredGroups.value,
+            isVpnActive = networkMonitor.isVpnActive,
+        )
+    }
 
     // The same resolver and client limits as the Live TV screen, so a channel previews on Home
     // exactly when it plays there.
@@ -2527,6 +2548,11 @@ class HomeViewModel @Inject constructor(
     init {
         observeHomeWatchlist()
         observeBasedOnWatched()
+        viewModelScope.launch {
+            iptvRepository.observeVpnRequiredGroups()
+                .distinctUntilChanged()
+                .collect { _vpnRequiredGroups.value = it }
+        }
         // Rows are published from many places (startup cache, catalog load, next pages, cloud
         // reloads), always with unmarked cards. Once a pass has run, new rows take over what it
         // found at once, so the ticks do not blink off while a catalog load lands; before that,

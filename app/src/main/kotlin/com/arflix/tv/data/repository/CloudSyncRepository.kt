@@ -1198,6 +1198,11 @@ class CloudSyncRepository @Inject constructor(
      * merging and re-uploading the remote payload. Pass false for an explicit "sync now".
      */
     suspend fun pushToCloud(force: Boolean = false, skipIfUnchanged: Boolean = true): Result<Unit> = withContext(BackgroundThreadPriority) { cloudSyncMutex.withLock {
+        if (CloudSyncPolicy.MANUAL_ONLY) {
+            markLocalStateDirtyNow()
+            Log.d(TAG, "Automatic cloud push skipped: manual-only policy")
+            return@withLock Result.success(Unit)
+        }
         forgetOperationRemotePayload()
         pushToCloudLocked(force = force, allowRemoteRestoreBeforePush = !force, skipIfUnchanged = skipIfUnchanged)
     } }
@@ -1341,8 +1346,12 @@ class CloudSyncRepository @Inject constructor(
             timestampMerged
         }
 
+        // OAuth sessions and IPTV credentials remain device-local.  Redact only after all
+        // merge decisions, so a remote payload cannot put the local device's secrets back.
+        val deviceSafePayload = redactIptvCredentialsFromPayload(effectivePayload)
+
         val payloadHash = try {
-            JSONObject(effectivePayload).apply { remove("updatedAt") }.toString().hashCode()
+            JSONObject(deviceSafePayload).apply { remove("updatedAt") }.toString().hashCode()
         } catch (e: Exception) { if (e is kotlinx.coroutines.CancellationException) throw e; null }
 
         if (!force && payloadHash != null && payloadHash == lastPushedPayloadHash && !isPushDirty && pushFailureCount == 0) {
@@ -1354,7 +1363,7 @@ class CloudSyncRepository @Inject constructor(
             return Result.success(Unit)
         }
 
-        val result = authRepository.saveAccountSyncPayload(effectivePayload)
+        val result = authRepository.saveAccountSyncPayload(deviceSafePayload)
         // The server copy changed (or may have); a later read in this operation must download it.
         forgetOperationRemotePayload()
         if (result.isSuccess) {
@@ -1362,10 +1371,10 @@ class CloudSyncRepository @Inject constructor(
             lastPushedPayloadHash = payloadHash
             rememberPushedSnapshot(userId, localSnapshotHash ?: localSnapshotContentHash(payload))
             pushFailureCount = 0
-            Log.i(TAG, "Push succeeded size=${payloadSizeBucket(effectivePayload)}")
+            Log.i(TAG, "Push succeeded size=${payloadSizeBucket(deviceSafePayload)}")
             AppLogger.breadcrumb(
                 tag = "CloudSync",
-                message = "push_success size=${payloadSizeBucket(effectivePayload)} user=${userId.take(8)}",
+                message = "push_success size=${payloadSizeBucket(deviceSafePayload)} user=${userId.take(8)}",
                 severity = "info"
             )
             onPushCompleted?.invoke()
@@ -1377,7 +1386,7 @@ class CloudSyncRepository @Inject constructor(
             pushFailureCount++
             Log.w(
                 TAG,
-                "Push failed size=${payloadSizeBucket(effectivePayload)} failures=$pushFailureCount error=${result.exceptionOrNull()?.message}"
+                "Push failed size=${payloadSizeBucket(deviceSafePayload)} failures=$pushFailureCount error=${result.exceptionOrNull()?.message}"
             )
             AppLogger.recordException(
                 throwable = result.exceptionOrNull() ?: IllegalStateException("Cloud push failed"),
@@ -1385,7 +1394,7 @@ class CloudSyncRepository @Inject constructor(
                     "error_area" to "CloudSync",
                     "cloud_flow" to "push_save_payload",
                     "dirty" to isPushDirty.toString(),
-                    "payload_size" to payloadSizeBucket(effectivePayload),
+                    "payload_size" to payloadSizeBucket(deviceSafePayload),
                     "failure_count" to pushFailureCount.toString()
                 )
             )
@@ -1419,6 +1428,16 @@ class CloudSyncRepository @Inject constructor(
             } else {
                 prefs[cloudSyncPushedSnapshotKey] = "$userId|$snapshotHash|${System.currentTimeMillis()}"
             }
+        }
+    }
+
+    private fun redactIptvCredentialsFromPayload(payload: String): String {
+        return try {
+            sanitizeCloudPayloadForDeviceSync(payload, iptvRepository::redactIptvCredentialsForCloud)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            Log.w(TAG, "Failed to redact IPTV credentials from cloud payload", error)
+            throw IllegalStateException("Cloud payload could not be safely redacted", error)
         }
     }
 
@@ -1601,8 +1620,18 @@ class CloudSyncRepository @Inject constructor(
      * Returns [RestoreResult] indicating what happened.
      */
     // JSON-heavy (payload parse, snapshot build): callers launch from the main thread.
-    suspend fun pullFromCloud(pushPendingLocalFirst: Boolean = true): RestoreResult =
-        withContext(Dispatchers.IO + BackgroundThreadPriority) { pullFromCloudOffMain(pushPendingLocalFirst) }
+    suspend fun pullFromCloud(
+        pushPendingLocalFirst: Boolean = true,
+        manualRequest: Boolean = false
+    ): RestoreResult {
+        if (CloudSyncPolicy.MANUAL_ONLY && !manualRequest) {
+            Log.d(TAG, "Automatic cloud pull skipped: manual-only policy")
+            return RestoreResult.NO_BACKUP
+        }
+        return withContext(Dispatchers.IO + BackgroundThreadPriority) {
+            pullFromCloudOffMain(pushPendingLocalFirst)
+        }
+    }
 
     private suspend fun pullFromCloudOffMain(pushPendingLocalFirst: Boolean): RestoreResult = cloudSyncMutex.withLock {
         forgetOperationRemotePayload()

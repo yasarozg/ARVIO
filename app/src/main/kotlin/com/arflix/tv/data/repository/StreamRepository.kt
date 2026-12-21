@@ -3245,11 +3245,13 @@ class StreamRepository @Inject constructor(
     /** Counterpart of [hasHomeServerConnections] for IPTV playlists and portals. */
     suspend fun hasIptvVodProviders(): Boolean = withContext(Dispatchers.IO) {
         try {
-            iptvRepository.hasVodSearchProviders(
-                streamIntegrationRepository.enabledProviderIds(StreamIntegrationType.IPTV_VOD)
-            )
+            val allowedProviderIds = streamIntegrationRepository.enabledProviderIds(StreamIntegrationType.IPTV_VOD)
+            val result = iptvRepository.hasVodSearchProviders(allowedProviderIds)
+            Log.i("ArvioVodMatch", "stream_provider_check result=$result allowed=${allowedProviderIds.joinToString("|")}")
+            result
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
+            Log.e("ArvioVodMatch", "stream_provider_check failed=${error.message}", error)
             false
         }
     }
@@ -3915,6 +3917,11 @@ class StreamRepository @Inject constructor(
     ): List<StreamSource> = withContext(Dispatchers.IO) {
         val sources = withPartialVodResults(timeoutMs.coerceIn(500L, 90_000L)) { onSources ->
             runCatching {
+                val allowedProviderIds = streamIntegrationRepository.enabledProviderIds(StreamIntegrationType.IPTV_VOD, providerId)
+                Log.i(
+                    "ArvioVodMatch",
+                    "episode_resolve season=$season episode=$episode allowed=${allowedProviderIds.joinToString("|")}"
+                )
                 iptvRepository.findEpisodeVodSources(
                     title = title,
                     season = season,
@@ -3925,7 +3932,7 @@ class StreamRepository @Inject constructor(
                     originalTitle = originalTitle,
                     absoluteEpisodeNumber = absoluteEpisodeNumber,
                     onSources = onSources,
-                    allowedProviderIds = streamIntegrationRepository.enabledProviderIds(StreamIntegrationType.IPTV_VOD, providerId)
+                    allowedProviderIds = allowedProviderIds
                 )
             }.onFailure { e ->
                 if (e is CancellationException) throw e
