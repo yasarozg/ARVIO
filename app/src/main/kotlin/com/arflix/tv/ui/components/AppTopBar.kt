@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.widthIn
@@ -105,6 +106,7 @@ fun AppTopBar(
     clockFormat: String = "24h",
     syncStatus: com.arflix.tv.data.repository.CloudSyncStatus = com.arflix.tv.data.repository.CloudSyncStatus.NOT_SIGNED_IN,
     hasUpdateBadge: Boolean = false,
+    hasTraktWarning: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val showProfile = profile != null
@@ -175,6 +177,14 @@ fun AppTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.End)
             ) {
+                if (hasTraktWarning) {
+                    Icon(
+                        imageVector = Icons.Outlined.Warning,
+                        contentDescription = stringResource(R.string.trakt_sync_warning),
+                        tint = Color(0xFFFFC107),
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
                 // Settings gear icon (no text label)
                 TopBarSettingsGear(
                     isFocused = settingsFocused,

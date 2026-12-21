@@ -1843,6 +1843,7 @@ fun HomeScreen(
             profileCount = profileCount,
             clockFormat = uiState.clockFormat,
             syncStatus = uiState.syncStatus,
+            hasTraktWarning = uiState.hasTraktWarning,
             hasUpdateBadge = uiState.hasUpdateBadge,
             categoryHasMoreMap = uiState.categoryHasMoreMap,
             smoothScrolling = uiState.smoothScrolling,
@@ -3034,6 +3035,7 @@ internal fun HomeInputLayer(
     profileCount: Int = 1,
     clockFormat: String = "24h",
     syncStatus: com.arflix.tv.data.repository.CloudSyncStatus = com.arflix.tv.data.repository.CloudSyncStatus.NOT_SIGNED_IN,
+    hasTraktWarning: Boolean = false,
     hasUpdateBadge: Boolean = false,
     categoryHasMoreMap: Map<String, Boolean> = emptyMap(),
     smoothScrolling: Boolean = true,
@@ -3504,7 +3506,8 @@ internal fun HomeInputLayer(
                 profile = currentProfile,
                 profileCount = profileCount,
                 clockFormat = clockFormat,
-                hasUpdateBadge = hasUpdateBadge
+                hasUpdateBadge = hasUpdateBadge,
+                hasTraktWarning = hasTraktWarning,
             )
         }
 

@@ -1853,6 +1853,7 @@
     <string name="trakt_sync_refresh_failed">History was imported, but Continue Watching could not be fully refreshed. Saved items have been kept; try again later.</string>
     <string name="trakt_sync_paused_notice">Trakt has not synced for over an hour. ARVIO keeps retrying; if this lasts, reconnect Trakt in Settings.</string>
     <string name="trakt_session_unavailable">Trakt could not be reached, so syncing is paused. ARVIO keeps retrying; reconnect Trakt if this lasts.</string>
+    <string name="trakt_sync_warning">Trakt sync needs attention</string>
     <string name="trakt_library_unavailable">Trakt could not be reached right now. Try again in a few minutes.</string>
     <string name="trakt_library_load_failed">Could not load this list from Trakt. Try again.</string>
     <string name="sync_supabase_auth_failed">Supabase auth failed</string>

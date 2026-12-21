@@ -136,6 +136,7 @@ data class HomeUiState(
     val clockFormat: String = "24h",
     // Cloud sync status for the indicator on the home top bar
     val syncStatus: com.arflix.tv.data.repository.CloudSyncStatus = com.arflix.tv.data.repository.CloudSyncStatus.NOT_SIGNED_IN,
+    val hasTraktWarning: Boolean = false,
     // Toast
     val toastMessage: String? = null,
     val toastType: ToastType = ToastType.INFO,
@@ -2355,7 +2356,10 @@ class HomeViewModel @Inject constructor(
         watchlistRepository.clearWatchlistCache()
         watchHistoryRepository.clearProfileCaches()
         iptvRepository.invalidateCache()
-        _uiState.value = HomeUiState(syncStatus = _uiState.value.syncStatus)
+        _uiState.value = HomeUiState(
+            syncStatus = _uiState.value.syncStatus,
+            hasTraktWarning = _uiState.value.hasTraktWarning,
+        )
         activeRuntimeProfileId = profileId
         observedIptvFavoritesOnHome = null
     }
@@ -2804,6 +2808,14 @@ class HomeViewModel @Inject constructor(
             realtimeSyncManager.syncStatusFlow.collect { status ->
                 _uiState.value = _uiState.value.copy(syncStatus = status)
             }
+        }
+        viewModelScope.launch {
+            traktSyncService.syncProgress
+                .map { it.status == com.arflix.tv.data.repository.SyncStatus.ERROR }
+                .distinctUntilChanged()
+                .collect { hasError ->
+                    _uiState.value = _uiState.value.copy(hasTraktWarning = hasError)
+                }
         }
         // Restore logo URL cache from disk off the main thread. This used to run
         // synchronously during HomeViewModel init, which made the profile->home

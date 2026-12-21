@@ -8874,6 +8874,19 @@ class PlayerViewModel @Inject constructor(
                 (playbackState == Player.STATE_ENDED || progressPercent >= Constants.WATCHED_THRESHOLD)
             ) {
                 hasMarkedWatched = true
+                // Update the local watched cache before leaving the player. Details refreshes on
+                // resume and can now render the episode immediately even if Trakt is offline.
+                val watchedSeason = currentSeason
+                val watchedEpisode = currentEpisode
+                if (currentMediaType == MediaType.TV && watchedSeason != null && watchedEpisode != null) {
+                    runCatching {
+                        traktRepository.markEpisodeWatchedWithoutTraktSync(
+                            currentMediaId,
+                            watchedSeason,
+                            watchedEpisode,
+                        )
+                    }
+                }
                 try {
                     if (!closing) remoteSyncManager.scrobbleStop(
                         mediaType = currentMediaType,
