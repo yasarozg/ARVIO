@@ -98,6 +98,8 @@ import com.arflix.tv.ui.theme.BackgroundCard
 import com.arflix.tv.ui.theme.BackgroundDark
 import com.arflix.tv.ui.theme.BackgroundElevated
 import java.time.LocalDate
+import java.text.DateFormat
+import java.util.Date
 
 internal enum class LibrarySection(val label: String) { WATCHLISTS("Watchlists"), LISTS("My lists"), SERVERS("Homeserver"), CALENDAR("Calendar") }
 internal val LibraryTabsTopInset = AppTopBarHeight - 8.dp
@@ -138,6 +140,7 @@ fun WatchlistScreen(
     openCalendar: Boolean = false
 ) {
     val rawState by viewModel.uiState.collectAsStateWithLifecycle()
+    val hasTraktWarning by viewModel.hasTraktWarning.collectAsStateWithLifecycle()
     val rawHomeServers by viewModel.libraryState.collectAsStateWithLifecycle()
     val iptv by viewModel.iptvLibraryState.collectAsStateWithLifecycle()
     // An open IPTV library (#1176) takes the home-server library's place in the grid.
@@ -162,6 +165,7 @@ fun WatchlistScreen(
     var filters by remember { mutableStateOf(false) }
     var search by remember { mutableStateOf(false) }
     var sourcesOpen by remember { mutableStateOf(false) }
+    var syncStatusOpen by remember { mutableStateOf(false) }
     var topFocused by remember { mutableStateOf(false) }
     var topIndex by remember { mutableIntStateOf(com.arflix.tv.ui.components.topBarSelectedIndex(SidebarItem.WATCHLIST, currentProfile != null).coerceAtLeast(0)) }
     com.arflix.tv.ui.components.ReconcileTopBarFocus(topIndex, currentProfile != null) { topIndex = it }
@@ -176,6 +180,8 @@ fun WatchlistScreen(
     }
     val collections = section == LibrarySection.LISTS && openedList == null
     val serverMode = section == LibrarySection.SERVERS
+    val isMyWatchlist = !serverMode && state.selectedSourceId == WatchlistSourceItem.MyWatchlist.id
+    val canShowWatchlistSync = !calendarMode && !collections && isMyWatchlist
     val selectedId = if (serverMode && iptv.active) "iptv_${iptv.selectedKey}"
         else if (serverMode) "server_${servers.selectedSourceRef}" else state.selectedSourceId
     val savedItems = remember(state.movies, state.series, state.selectedSourceId) {
@@ -275,7 +281,7 @@ fun WatchlistScreen(
                 ?: iptv.libraries.firstOrNull()?.let { viewModel.selectIptvLibrary(iptvLibraryKey(it)) }
         }
     }
-    BackHandler(!search && !filters && !sourcesOpen) {
+    BackHandler(!search && !filters && !sourcesOpen && !syncStatusOpen) {
         when { openedList != null -> openedList = null; !touch && !topFocused -> topFocus.requestFocus(); else -> onBack() }
     }
     BackHandler(search && touch) {
@@ -367,7 +373,13 @@ fun WatchlistScreen(
                             else -> false
                         }
                     }.focusable()) {
-                    AppTopBar(SidebarItem.WATCHLIST, topFocused, topIndex, profile = currentProfile)
+                    AppTopBar(
+                        SidebarItem.WATCHLIST,
+                        topFocused,
+                        topIndex,
+                        profile = currentProfile,
+                        hasTraktWarning = hasTraktWarning,
+                    )
                 }
             }
         Column(Modifier.fillMaxSize()
@@ -406,9 +418,10 @@ fun WatchlistScreen(
                     // An active search is visible and clearable, not only implied by a lower count.
                     if (query.isNotEmpty()) OledControl("\"$query\"", selected = true, trailingIcon = Icons.Default.Close,
                         trailingIconDescription = tr("Clear search"), modifier = Modifier.widthIn(max = 220.dp), onClick = { query = "" })
-                    OledControl("⌕", onClick = { sourcesOpen = false; filters = false; search = true })
+                    OledControl("⌕", onClick = { sourcesOpen = false; filters = false; syncStatusOpen = false; search = true })
                     if(collections) OledControl("+ " + tr("New list"), onClick = { onNavigateToSettings("catalogs") })
-                    OledControl(tr("Filters"), modifier = Modifier.focusRequester(filterButton), onClick = { sourcesOpen = false; filters = true })
+                    if (canShowWatchlistSync) OledControl(tr("Sync"), onClick = { sourcesOpen = false; filters = false; syncStatusOpen = true })
+                    OledControl(tr("Filters"), modifier = Modifier.focusRequester(filterButton), onClick = { sourcesOpen = false; syncStatusOpen = false; filters = true })
                 }
             }
             if (calendarMode) {
@@ -528,7 +541,13 @@ fun WatchlistScreen(
                             OledControl(
                                 "⌕",
                                 compact = true,
-                                onClick = { sourcesOpen = false; filters = false; search = true }
+                                onClick = { sourcesOpen = false; filters = false; syncStatusOpen = false; search = true }
+                            )
+                        }
+                        if (canShowWatchlistSync) {
+                            OledControl(
+                                tr("Sync"), compact = true,
+                                onClick = { sourcesOpen = false; filters = false; syncStatusOpen = true }
                             )
                         }
                         val hasActiveFilters = mediaFilter != null || sort != HomeServerLibrarySort.RECENTLY_ADDED
@@ -538,7 +557,7 @@ fun WatchlistScreen(
                             selected = hasActiveFilters,
                             hasActiveBadge = hasActiveFilters,
                             modifier = Modifier.focusRequester(filterButton),
-                            onClick = { sourcesOpen = false; filters = true }
+                            onClick = { sourcesOpen = false; syncStatusOpen = false; filters = true }
                         )
                     }
                 }
@@ -797,6 +816,15 @@ fun WatchlistScreen(
     if(sourcesOpen) OledDrawer(tr("Sources"), { sourcesOpen = false }) {
         OledSources(scopeSources, selectedId, Modifier.fillMaxWidth(), ::selectSource, onNavigateToSettings, inDrawer = true)
     }
+    if (syncStatusOpen) OledDrawer(tr("Watchlist sync"), { syncStatusOpen = false }) {
+        Text(
+            watchlistSyncStatusLabel(state.remoteSyncStatus),
+            color = if (state.remoteSyncStatus?.outcome in setOf(WatchlistRemoteSyncOutcome.SUCCESS, WatchlistRemoteSyncOutcome.EMPTY)) Color.LightGray else MaterialTheme.colorScheme.error,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(vertical = 12.dp).testTag("watchlist-sync-status")
+        )
+        OledControl(if (state.isLoading) tr("Refreshing") else tr("Refresh now"), modifier = Modifier.fillMaxWidth(), onClick = viewModel::refresh)
+    }
     if(filters) OledDrawer(tr("Filters"), { filters = false; if(!touch) filterButton.requestFocus() }) {
         Text(tr("Sort"), color = Color.LightGray, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp), fontSize = 13.sp, fontWeight = FontWeight.Medium)
         listOf("Recently added" to HomeServerLibrarySort.RECENTLY_ADDED, "Title A-Z" to HomeServerLibrarySort.TITLE,
@@ -864,6 +892,23 @@ fun WatchlistScreen(
             }
         }
     }
+}
+
+internal fun watchlistSyncStatusLabel(status: WatchlistRemoteSyncStatus?): String {
+    if (status == null) return "No remote sync attempt on this device yet"
+    val attempted = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(status.attemptedAtMs))
+    val lastSuccessful = status.lastSuccessfulAtMs?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
+    val counts = if (status.rawCount != null && status.mappedCount != null) " · remote ${status.rawCount}, shown ${status.mappedCount}" else ""
+    val outcome = when (status.outcome) {
+        WatchlistRemoteSyncOutcome.SUCCESS -> "Synced"
+        WatchlistRemoteSyncOutcome.EMPTY -> "Remote list is empty"
+        WatchlistRemoteSyncOutcome.PARTIAL -> "Partial sync"
+        WatchlistRemoteSyncOutcome.NOT_CONFIGURED -> "No remote watchlist source"
+        WatchlistRemoteSyncOutcome.AUTH_REQUIRED -> "Remote sign-in or connection failed"
+        WatchlistRemoteSyncOutcome.REQUEST_FAILED -> "Remote request failed"
+        WatchlistRemoteSyncOutcome.TIMED_OUT -> "Remote request timed out"
+    }
+    return "$outcome · $attempted$counts" + status.detail?.let { "\n$it" }.orEmpty() + lastSuccessful?.let { "\nLast successful pull: $it" }.orEmpty()
 }
 
 /** TV section tab: plain text on the page, an accent bar marks the open section, the accent fill marks focus. */
