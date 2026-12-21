@@ -9,6 +9,8 @@ import androidx.compose.ui.text.font.FontWeight
 import com.arflix.tv.data.model.AnimeStructuringStyle
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.arflix.tv.server.PhoneInputServer
 import com.arflix.tv.ui.components.LocalBottomBarInset
 import com.arflix.tv.updater.installableApk
@@ -133,6 +135,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
@@ -441,7 +444,7 @@ internal fun tvGeneralRowsForSection(section: String): List<Int> {
         "playback" -> listOf(10, 11, AUTO_SOURCE_FAILOVER_ROW, EXTERNAL_PLAYER_ROW, 12, 43, 44, 55, P2P_TORRENTS_ROW) +
             (if (com.arflix.tv.ui.screens.player.preview.SEEK_THUMBNAILS_AVAILABLE) listOf(SEEK_THUMBNAILS_ROW) else emptyList()) +
             listOf(13, 14, 34, 37, 16, 15, 40, 27, VOD_BUFFER_ROW, LIVE_BUFFER_ROW, LIVE_TIMESHIFT_ROW, ADDON_PUBLIC_GUIDE_ROW, 53, 54, 60, STORAGE_ROW)
-        "appearance" -> listOf(17, CUSTOM_POSTER_ROW, 49, HOME_BILLBOARD_ROW, 50, 18, 20, 21, 24, 23, 22, 41, 46, 36, 47, 56, 57) +
+        "appearance" -> listOf(17, CUSTOM_POSTER_ROW, 49, HOME_BILLBOARD_ROW, 50, 18, 20, 21, 24, 23, 22, 41, 61, 46, 36, 47, 56, 57) +
             (if (com.arflix.tv.ui.components.KidsNavigation.hideLiveTv) emptyList() else listOf(58)) + 59
         // News: the tab switch, then what the tab shows. Kids profiles never get the section.
         "news" -> if (com.arflix.tv.ui.components.KidsNavigation.hideLiveTv) emptyList() else listOf(NEWS_TAB_ROW, 62, 63)
@@ -687,6 +690,7 @@ fun SettingsScreen(
         onPauseOrDispose { }
     }
     var showCredits by remember { mutableStateOf(false) }
+    var showForcePullConfirmDialog by remember { mutableStateOf(false) }
     var showPlaybackCompatibility by remember { mutableStateOf(false) }
     if (showPlaybackCompatibility) {
         PlaybackCompatibilityDialog { showPlaybackCompatibility = false }
@@ -712,9 +716,66 @@ fun SettingsScreen(
     if (showCredits) {
         com.arflix.tv.ui.components.AboutCreditsDialog { showCredits = false }
     }
+    if (showForcePullConfirmDialog) {
+        AccountDisconnectConfirmDialog(
+            title = stringResource(R.string.settings_cloud_pull_confirm_title),
+            description = stringResource(R.string.settings_cloud_pull_confirm_desc),
+            confirmLabel = stringResource(R.string.settings_cloud_restore),
+            onConfirm = {
+                showForcePullConfirmDialog = false
+                viewModel.forceCloudPullOnly()
+            },
+            onDismiss = { showForcePullConfirmDialog = false }
+        )
+    }
     val isTouchDevice = LocalDeviceType.current.isTouchDevice()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val exportLocalBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportLocalBackup) }
+    val importLocalBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importLocalBackup) }
+    fun launchLocalBackupExport() {
+        val createDocumentIntent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "arvio-backup.json")
+        }
+        // ActivityResultLauncher may report ActivityNotFoundException
+        // asynchronously, so a try/catch around launch() is not sufficient on
+        // devices where DocumentsUI has been disabled. Resolve first and use
+        // the MediaStore/Downloads fallback when no document picker exists.
+        if (createDocumentIntent.resolveActivity(context.packageManager) == null) {
+            viewModel.exportLocalBackupToDefaultLocation()
+            return
+        }
+        runCatching {
+            exportLocalBackupLauncher.launch("arvio-backup.json")
+        }.onFailure {
+            viewModel.exportLocalBackupToDefaultLocation()
+        }
+    }
+    fun launchLocalBackupImport() {
+        val openDocumentIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+        }
+        // OpenDocument also fails asynchronously when DocumentsUI is disabled.
+        // Do not launch an activity that cannot be handled; the user gets the
+        // normal in-app error path instead of an ActivityNotFoundException.
+        if (openDocumentIntent.resolveActivity(context.packageManager) == null) {
+            viewModel.reportLocalBackupImportUnavailable()
+            return
+        }
+        runCatching {
+            importLocalBackupLauncher.launch(arrayOf("application/json", "text/plain"))
+        }.onFailure {
+            viewModel.reportLocalBackupImportUnavailable()
+        }
+    }
     val isRtlLayoutDirection = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val sections = remember {
@@ -971,7 +1032,7 @@ fun SettingsScreen(
             "catalogs" -> uiState.catalogs.size + 2 // Add + Import + Built-in collections toggle + catalogs
             "stremio" -> stremioAddons.size + 2 // rows + refresh + community + add button
             "plugins" -> pluginsMaxIndex
-            "accounts" -> 24 // Includes manual cloud push/pull, About & Credits and device-local usage opt-in.
+            "accounts" -> 26 // Includes manual cloud push/pull, About & Credits, usage and local backup.
             else -> 0
         }
     }
@@ -1695,6 +1756,7 @@ fun SettingsScreen(
                                                 21 -> viewModel.cycleClockFormat()
                                                 22 -> viewModel.setShowBudget(!uiState.showBudget)
                                                 41 -> viewModel.setShowEpisodeRatings(!uiState.showEpisodeRatings)
+                                                61 -> viewModel.setShowUnairedEpisodes(!uiState.showUnairedEpisodes)
                                                 46 -> viewModel.cycleAnimeStructuringStyle()
                                                  36 -> viewModel.setSmoothScrolling(!uiState.smoothScrolling)
                                                 23 -> viewModel.setSpoilerBlurEnabled(!uiState.spoilerBlurEnabled)
@@ -2106,8 +2168,10 @@ fun SettingsScreen(
                                                     }
                                                 }
                                                 14 -> viewModel.forceCloudSyncNow()
-                                                15 -> viewModel.forceTraktSync()
-                                                16 -> {
+                                                15 -> viewModel.forceCloudPushOnly()
+                                                16 -> showForcePullConfirmDialog = true
+                                                17 -> viewModel.forceTraktSync()
+                                                18 -> {
                                                     val status = uiState.updateStatus
                                                     when {
                                                         // Also retries after Android's confirmation was cancelled.
@@ -2118,12 +2182,14 @@ fun SettingsScreen(
                                                         else -> viewModel.checkForAppUpdates(force = true, showNoUpdateFeedback = true)
                                                     }
                                                 }
-                                                17 -> viewModel.setQuietUpdateNotifications(!uiState.quietUpdateNotifications)
-                                                18 -> viewModel.setDiagnosticsSharingEnabled(!uiState.diagnosticsSharingEnabled)
-                                                19 -> openExternalUrl(context, PRIVACY_POLICY_URL)
-                                                20 -> openExternalUrl(context, ACCOUNT_DELETION_URL)
-                                                21 -> showCredits = true
-                                                22 -> viewModel.setUsageStatisticsEnabled(!uiState.usageStatisticsEnabled)
+                                                19 -> viewModel.setQuietUpdateNotifications(!uiState.quietUpdateNotifications)
+                                                20 -> viewModel.setDiagnosticsSharingEnabled(!uiState.diagnosticsSharingEnabled)
+                                                21 -> openExternalUrl(context, PRIVACY_POLICY_URL)
+                                                22 -> openExternalUrl(context, ACCOUNT_DELETION_URL)
+                                                23 -> showCredits = true
+                                                24 -> viewModel.setUsageStatisticsEnabled(!uiState.usageStatisticsEnabled)
+                                                25 -> launchLocalBackupExport()
+                                                26 -> launchLocalBackupImport()
                                             }
                                         }
                                         "plugins" -> {
@@ -2425,6 +2491,8 @@ fun SettingsScreen(
                             onShowBudgetToggle = { viewModel.setShowBudget(it) },
                             showEpisodeRatings = uiState.showEpisodeRatings,
                             onShowEpisodeRatingsToggle = { viewModel.setShowEpisodeRatings(it) },
+                            showUnairedEpisodes = uiState.showUnairedEpisodes,
+                            onShowUnairedEpisodesToggle = { viewModel.setShowUnairedEpisodes(it) },
                             animeStructuringStyle = uiState.animeStructuringStyle,
                             onAnimeStructuringStyleToggle = { viewModel.cycleAnimeStructuringStyle() },
                             smoothScrolling = uiState.smoothScrolling,
@@ -2886,6 +2954,8 @@ fun SettingsScreen(
                             onForceCloudPush = { viewModel.forceCloudPushOnly() },
                             onForceCloudPull = { viewModel.forceCloudPullOnly() },
                             onForceTraktSync = { viewModel.forceTraktSync() },
+                            onExportLocalBackup = ::launchLocalBackupExport,
+                            onImportLocalBackup = ::launchLocalBackupImport,
                             onSwitchProfile = onSwitchProfile,
                             onCheckUpdates = { viewModel.checkForAppUpdates(force = true, showNoUpdateFeedback = true) },
                             onInstallUpdate = { viewModel.installAppUpdateOrRequestPermission() },
@@ -6333,6 +6403,16 @@ private fun MobileSettingsSubPage(
                         onClick = { viewModel.setShowEpisodeRatings(!uiState.showEpisodeRatings) }
                     )
                     MobileSettingsRow(
+                        icon = Icons.Default.Event,
+                        title = stringResource(R.string.show_unaired_episodes),
+                        subtitle = stringResource(R.string.show_unaired_episodes_desc),
+                        value = stringResource(if (uiState.showUnairedEpisodes) R.string.on else R.string.off),
+                        toggleChecked = uiState.showUnairedEpisodes,
+                        isFocused = false,
+                        showDivider = true,
+                        onClick = { viewModel.setShowUnairedEpisodes(!uiState.showUnairedEpisodes) }
+                    )
+                    MobileSettingsRow(
                         icon = Icons.Default.SwapHoriz,
                         title = stringResource(R.string.anime_episode_structuring),
                         subtitle = stringResource(R.string.anime_episode_structuring_desc),
@@ -7505,6 +7585,8 @@ private fun tvSettingsFocusedHelp(section: String, focusedIndex: Int): TvSetting
             22 -> TvSettingsHelp(stringResource(R.string.settings_account_data_deletion), stringResource(R.string.settings_account_data_deletion_desc))
             23 -> TvSettingsHelp(stringResource(R.string.about_credits), stringResource(R.string.about_credits_description))
             24 -> TvSettingsHelp(stringResource(R.string.settings_usage_statistics), stringResource(R.string.settings_usage_statistics_desc))
+            25 -> TvSettingsHelp(stringResource(R.string.local_backup_export), stringResource(R.string.local_backup_export_desc))
+            26 -> TvSettingsHelp(stringResource(R.string.local_backup_import), stringResource(R.string.local_backup_import_desc))
             else -> TvSettingsHelp(stringResource(R.string.settings_help_account_data), stringResource(R.string.settings_help_account_data_desc))
         }
         else -> TvSettingsHelp(stringResource(R.string.settings_help_setting), stringResource(R.string.settings_help_setting_desc))
@@ -7556,6 +7638,7 @@ private fun TvGeneralSettingsRows(
     clockFormat: String = "24h",
     showBudget: Boolean = true,
     showEpisodeRatings: Boolean = false,
+    showUnairedEpisodes: Boolean = false,
     animeStructuringStyle: AnimeStructuringStyle = AnimeStructuringStyle.BROADCAST,
     smoothScrolling: Boolean = true,
     spoilerBlurEnabled: Boolean = false,
@@ -7580,6 +7663,7 @@ private fun TvGeneralSettingsRows(
     onClockFormatClick: () -> Unit = {},
     onShowBudgetToggle: (Boolean) -> Unit = {},
     onShowEpisodeRatingsToggle: (Boolean) -> Unit = {},
+    onShowUnairedEpisodesToggle: (Boolean) -> Unit = {},
     onAnimeStructuringStyleToggle: () -> Unit = {},
     onSmoothScrollingToggle: (Boolean) -> Unit = {},
     onSpoilerBlurToggle: (Boolean) -> Unit = {},
@@ -7813,6 +7897,7 @@ private fun TvGeneralSettingsRows(
                 21 -> SettingsRecomposeScope { SettingsRow(Icons.Default.Schedule, stringResource(R.string.clock_format), stringResource(R.string.clock_format_desc), if (clockFormat == "12h") "12-hour" else "24-hour", focusedIndex == localIndex, onClockFormatClick, Modifier.settingsFocusSlot(localIndex)) }
                 22 -> SettingsRecomposeScope { SettingsToggleRow(stringResource(R.string.show_budget), stringResource(R.string.show_budget_desc), showBudget, focusedIndex == localIndex, onShowBudgetToggle, Modifier.settingsFocusSlot(localIndex)) }
                 41 -> SettingsRecomposeScope { SettingsToggleRow(stringResource(R.string.show_episode_ratings), stringResource(R.string.show_episode_ratings_desc), showEpisodeRatings, focusedIndex == localIndex, onShowEpisodeRatingsToggle, Modifier.settingsFocusSlot(localIndex)) }
+                61 -> SettingsRecomposeScope { SettingsToggleRow(stringResource(R.string.show_unaired_episodes), stringResource(R.string.show_unaired_episodes_desc), showUnairedEpisodes, focusedIndex == localIndex, onShowUnairedEpisodesToggle, Modifier.settingsFocusSlot(localIndex)) }
                 46 -> SettingsRecomposeScope { SettingsRow(
                     icon = Icons.Default.SwapHoriz,
                     title = stringResource(R.string.anime_episode_structuring),
@@ -8042,6 +8127,7 @@ private fun GeneralSettings(
     clockFormat: String = "24h",
     showBudget: Boolean = true,
     showEpisodeRatings: Boolean = false,
+    showUnairedEpisodes: Boolean = false,
     animeStructuringStyle: AnimeStructuringStyle = AnimeStructuringStyle.BROADCAST,
     spoilerBlurEnabled: Boolean = false,
     accentColor: String = "White",
@@ -8063,6 +8149,7 @@ private fun GeneralSettings(
     onClockFormatClick: () -> Unit = {},
     onShowBudgetToggle: (Boolean) -> Unit = {},
     onShowEpisodeRatingsToggle: (Boolean) -> Unit = {},
+    onShowUnairedEpisodesToggle: (Boolean) -> Unit = {},
     onAnimeStructuringStyleToggle: () -> Unit = {},
     onSpoilerBlurToggle: (Boolean) -> Unit = {},
     onAccentColorClick: () -> Unit = {},
@@ -8362,6 +8449,15 @@ private fun GeneralSettings(
             isFocused = focusedIndex == 41,
             onToggle = onShowEpisodeRatingsToggle,
             modifier = Modifier.settingsFocusSlot(41)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        SettingsToggleRow(
+            title = stringResource(R.string.show_unaired_episodes),
+            subtitle = stringResource(R.string.show_unaired_episodes_desc),
+            isEnabled = showUnairedEpisodes,
+            isFocused = focusedIndex == 61,
+            onToggle = onShowUnairedEpisodesToggle,
+            modifier = Modifier.settingsFocusSlot(61)
         )
         Spacer(modifier = Modifier.height(10.dp))
         SettingsRow(
@@ -11358,6 +11454,8 @@ private fun AccountsSettings(
     onForceCloudPush: () -> Unit,
     onForceCloudPull: () -> Unit,
     onForceTraktSync: () -> Unit = {},
+    onExportLocalBackup: () -> Unit = {},
+    onImportLocalBackup: () -> Unit = {},
     onSwitchProfile: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
@@ -11772,6 +11870,24 @@ private fun AccountsSettings(
             isFocused = focusedIndex == 24,
             onToggle = onUsageStatisticsToggle,
             modifier = Modifier.settingsFocusSlot(24)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        SettingsActionRow(
+            title = stringResource(R.string.local_backup_export),
+            description = stringResource(R.string.local_backup_export_desc),
+            actionLabel = stringResource(R.string.export),
+            isFocused = focusedIndex == 25,
+            onClick = onExportLocalBackup,
+            modifier = Modifier.settingsFocusSlot(25)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        SettingsActionRow(
+            title = stringResource(R.string.local_backup_import),
+            description = stringResource(R.string.local_backup_import_desc),
+            actionLabel = stringResource(R.string.restore),
+            isFocused = focusedIndex == 26,
+            onClick = onImportLocalBackup,
+            modifier = Modifier.settingsFocusSlot(26)
         )
     }
 }

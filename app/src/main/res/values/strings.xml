@@ -218,6 +218,8 @@
     <string name="show_budget_desc">Display the movie budget on the home hero banner</string>
     <string name="show_episode_ratings">Show Episode Ratings</string>
     <string name="show_episode_ratings_desc">Display episode ratings as a visual row below the episode list</string>
+    <string name="show_unaired_episodes">Show Future Episodes</string>
+    <string name="show_unaired_episodes_desc">Include episodes whose release date has not arrived yet</string>
     <string name="spoiler_blur">Spoiler Blur</string>
     <string name="spoiler_blur_desc">Blur unwatched episode cards to avoid spoilers</string>
     <string name="anime_episode_structuring">Anime Episode Ordering</string>
@@ -1563,6 +1565,17 @@
     <string name="update_install_invalid">Update package is invalid or corrupted.</string>
     <string name="update_install_storage">Not enough storage to install update.</string>
     <string name="update_install_failed">Update install failed.</string>
+    <string name="update_install_failed_detail">%1$s Details: %2$s</string>
+    <string name="local_backup_export">Export local JSON backup</string>
+    <string name="local_backup_export_desc">Includes local settings, profiles, IPTV setup and credentials. Keep this file private.</string>
+    <string name="local_backup_import">Restore local JSON backup</string>
+    <string name="local_backup_import_desc">Restore a backup from this device. Existing local settings may be replaced.</string>
+    <string name="local_backup_exported">Local backup exported.</string>
+    <string name="local_backup_exported_to">Local backup saved to: %1$s</string>
+    <string name="local_backup_restored">Local backup restored.</string>
+    <string name="local_backup_failed">Local backup failed: %1$s</string>
+    <string name="export">Export</string>
+    <string name="restore">Restore</string>
     <string name="player_ai_no_key">AI subtitles: no API key set. Add it in Settings → General.</string>
     <string name="player_ai_rate_limited">AI subtitles: rate limit hit — translation paused.</string>
     <string name="player_ai_invalid_key">AI subtitles: invalid API key.</string>

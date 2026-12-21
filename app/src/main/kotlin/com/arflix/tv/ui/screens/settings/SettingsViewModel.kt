@@ -6,8 +6,14 @@ import com.arflix.tv.data.model.AnimeStructuringStyle
 import com.arflix.tv.data.model.AutoplayLimits
 
 import android.content.Context
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.graphics.Bitmap
+import android.provider.MediaStore
 import coil.Coil
+import java.io.File
 import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -128,7 +134,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.File
 import javax.inject.Inject
 
 enum class ToastType {
@@ -266,6 +271,7 @@ data class SettingsUiState(
     val hiddenNavigationSections: Set<String> = emptySet(),
     val showBudget: Boolean = true,
     val showEpisodeRatings: Boolean = false,
+    val showUnairedEpisodes: Boolean = false,
     val animeStructuringStyle: AnimeStructuringStyle = AnimeStructuringStyle.BROADCAST,
     /** Pin the IPTV "Favorite TV" row to the top of the home screen. */
     val iptvFavoritesOnHome: Boolean = true,
@@ -628,6 +634,7 @@ class SettingsViewModel @Inject constructor(
     private fun comingUpOnHomeKey() = profileManager.profileBooleanKey(com.arflix.tv.ui.screens.home.COMING_UP_ON_HOME)
     private fun showBudgetKey() = profileManager.profileBooleanKey("show_budget_on_home")
     private fun showEpisodeRatingsKey() = profileManager.profileBooleanKey("show_episode_ratings")
+    private fun showUnairedEpisodesKey() = profileManager.profileBooleanKey("show_unaired_episodes")
     private fun animeStructuringStyleKey() = profileManager.profileStringKey(AnimeStructuringStyle.PREFERENCE_KEY)
     private fun iptvFavoritesOnHomeKey() =
         profileManager.profileBooleanKey(com.arflix.tv.util.IPTV_FAVORITES_ON_HOME)
@@ -984,6 +991,7 @@ class SettingsViewModel @Inject constructor(
             val spoilerBlurEnabled = prefs[spoilerBlurKey()] ?: false
             val showBudget = prefs[showBudgetKey()] ?: true
             val showEpisodeRatings = prefs[showEpisodeRatingsKey()] ?: false
+            val showUnairedEpisodes = prefs[showUnairedEpisodesKey()] ?: false
             val animeStructuringStyle = AnimeStructuringStyle.fromId(prefs[animeStructuringStyleKey()])
             val iptvFavoritesOnHome = prefs[iptvFavoritesOnHomeKey()] ?: true
             val clockFormat = prefs[clockFormatKey()] ?: "24h"
@@ -1116,6 +1124,7 @@ class SettingsViewModel @Inject constructor(
                 comingUpOnHome = comingUpOnHome,
                 showBudget = showBudget,
                 showEpisodeRatings = showEpisodeRatings,
+                showUnairedEpisodes = showUnairedEpisodes,
                 animeStructuringStyle = animeStructuringStyle,
                 iptvFavoritesOnHome = iptvFavoritesOnHome,
                 volumeBoostDb = volumeBoostDb,
@@ -1720,6 +1729,90 @@ class SettingsViewModel @Inject constructor(
                 _uiState.value = _uiState.value.copy(isSyncing = traktSyncService.isSyncing.value)
             }
         }
+    }
+
+    fun exportLocalBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = cloudSyncRepository.buildLocalBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    ?: error("Could not open backup destination")
+                AppLogger.breadcrumb("LocalBackup", "export_success bytes=${json.length}", "info")
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_exported), toastType = ToastType.SUCCESS)
+            } catch (error: Exception) {
+                AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "export"))
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(error.message.orEmpty())), toastType = ToastType.ERROR)
+            }
+        }
+    }
+
+    fun exportLocalBackupToDefaultLocation() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = cloudSyncRepository.buildLocalBackupJson()
+                val destination = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, "arvio-backup.json")
+                        put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    }
+                    val uri = context.contentResolver.insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        values
+                    ) ?: error("Could not create the backup in Downloads")
+                    context.contentResolver.openOutputStream(uri)?.use {
+                        it.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Could not open the backup in Downloads")
+                    "Downloads/arvio-backup.json"
+                } else {
+                    val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+                    if (!directory.exists()) directory.mkdirs()
+                    val file = File(directory, "arvio-backup.json")
+                    file.outputStream().use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    file.absolutePath
+                }
+                AppLogger.breadcrumb("LocalBackup", "export_default_success path=$destination bytes=${json.length}", "info")
+                _uiState.value = _uiState.value.copy(
+                    toastMessage = SettingsMessage.Res(R.string.local_backup_exported_to, listOf(destination)),
+                    toastType = ToastType.SUCCESS
+                )
+            } catch (error: Exception) {
+                AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "export_default"))
+                _uiState.value = _uiState.value.copy(
+                    toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(error.message.orEmpty())),
+                    toastType = ToastType.ERROR
+                )
+            }
+        }
+    }
+
+    fun importLocalBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not open backup file")
+                if (cloudSyncRepository.restoreLocalBackupJson(json) != CloudSyncRepository.RestoreResult.RESTORED) {
+                    error("The selected file is not a valid ARVIO local backup")
+                }
+                AppLogger.breadcrumb("LocalBackup", "restore_success bytes=${json.length}", "info")
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_restored), toastType = ToastType.SUCCESS)
+            } catch (error: Exception) {
+                AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "import"))
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(error.message.orEmpty())), toastType = ToastType.ERROR)
+            }
+        }
+    }
+
+    fun reportLocalBackupImportUnavailable() {
+        val message = "No document picker is available on this device"
+        AppLogger.recordException(
+            IllegalStateException(message),
+            mapOf("error_area" to "LocalBackup", "action" to "import_picker_unavailable")
+        )
+        _uiState.value = _uiState.value.copy(
+            toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(message)),
+            toastType = ToastType.ERROR
+        )
     }
 
     fun syncAllTrackingProviders(silent: Boolean = false) {
@@ -2384,6 +2477,14 @@ class SettingsViewModel @Inject constructor(
     fun setShowEpisodeRatings(enabled: Boolean) {
         if (!canManage("appearance")) return
         preferenceWriter.save(showEpisodeRatingsKey(), enabled, { it.showEpisodeRatings }, { state, value -> state.copy(showEpisodeRatings = value) })
+    }
+
+    fun setShowUnairedEpisodes(enabled: Boolean) {
+        viewModelScope.launch {
+            context.settingsDataStore.edit { it[showUnairedEpisodesKey()] = enabled }
+            _uiState.value = _uiState.value.copy(showUnairedEpisodes = enabled)
+            syncLocalStateToCloud(silent = true)
+        }
     }
 
     fun setAnimeStructuringStyle(style: AnimeStructuringStyle) {

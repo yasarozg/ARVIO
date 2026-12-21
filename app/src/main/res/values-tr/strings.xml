@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="show_unaired_episodes">Gelecekteki bölümleri göster</string>
+    <string name="show_unaired_episodes_desc">Yayın tarihi henüz gelmemiş bölümleri de dahil et</string>
     <string name="home">Ana sayfa</string>
     <string name="search">Ara</string>
     <string name="watchlist">İzleme listesi</string>
