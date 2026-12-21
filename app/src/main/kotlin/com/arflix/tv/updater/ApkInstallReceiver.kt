@@ -84,19 +84,24 @@ class ApkInstallReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_FAILURE_INCOMPATIBLE,
             PackageInstaller.STATUS_FAILURE_INVALID,
             PackageInstaller.STATUS_FAILURE_STORAGE -> {
-                Log.e(TAG, "Update install failed: status=$status message=$message")
+                val statusName = statusName(status)
+                Log.e(TAG, "Update install failed: status=$status ($statusName) session=$sessionId withDexMetadata=${intent.getBooleanExtra(ApkInstaller.EXTRA_WITH_DEX_METADATA, false)} message=${message.orEmpty()}")
                 if (retryWithoutDexMetadata(context, intent)) {
                     return
                 }
-                val userMessage = when (status) {
+                val baseMessage = when (status) {
                     PackageInstaller.STATUS_FAILURE_ABORTED -> context.getString(R.string.update_install_cancelled)
                     PackageInstaller.STATUS_FAILURE_BLOCKED -> context.getString(R.string.update_install_blocked)
                     PackageInstaller.STATUS_FAILURE_CONFLICT -> context.getString(R.string.update_install_conflict)
                     PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> context.getString(R.string.update_install_incompatible)
                     PackageInstaller.STATUS_FAILURE_INVALID -> context.getString(R.string.update_install_invalid)
                     PackageInstaller.STATUS_FAILURE_STORAGE -> context.getString(R.string.update_install_storage)
-                    else -> message ?: context.getString(R.string.update_install_failed)
+                    else -> context.getString(R.string.update_install_failed)
                 }
+                val detail = message?.trim().orEmpty()
+                val userMessage = if (detail.isNotBlank() && !detail.equals(baseMessage, ignoreCase = true)) {
+                    context.getString(R.string.update_install_failed_detail, baseMessage, detail)
+                } else baseMessage
                 // Cancelled by the user: Retry installs the same APK again instead of
                 // downloading it again.
                 updateStatusManager.installFailed(
@@ -133,6 +138,19 @@ class ApkInstallReceiver : BroadcastReceiver() {
         } catch (_: Exception) {
             // Receiver may not have a main looper in some paths; swallow silently.
         }
+    }
+
+    private fun statusName(status: Int): String = when (status) {
+        PackageInstaller.STATUS_SUCCESS -> "SUCCESS"
+        PackageInstaller.STATUS_PENDING_USER_ACTION -> "PENDING_USER_ACTION"
+        PackageInstaller.STATUS_FAILURE -> "FAILURE"
+        PackageInstaller.STATUS_FAILURE_ABORTED -> "FAILURE_ABORTED"
+        PackageInstaller.STATUS_FAILURE_BLOCKED -> "FAILURE_BLOCKED"
+        PackageInstaller.STATUS_FAILURE_CONFLICT -> "FAILURE_CONFLICT"
+        PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> "FAILURE_INCOMPATIBLE"
+        PackageInstaller.STATUS_FAILURE_INVALID -> "FAILURE_INVALID"
+        PackageInstaller.STATUS_FAILURE_STORAGE -> "FAILURE_STORAGE"
+        else -> "UNKNOWN"
     }
 
     companion object {
