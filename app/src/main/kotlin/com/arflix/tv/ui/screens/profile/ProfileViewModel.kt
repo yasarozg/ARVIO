@@ -893,7 +893,10 @@ class ProfileViewModel @Inject constructor(
             repeat(2) { attempt ->
                 val result = try {
                     withTimeoutOrNull(timeoutMs) {
-                        cloudSyncRepository.pullFromCloud(pushPendingLocalFirst = false)
+                        cloudSyncRepository.pullFromCloud(
+                            pushPendingLocalFirst = false,
+                            manualRequest = true,
+                        )
                     } ?: CloudSyncRepository.RestoreResult.FAILED
                 } catch (error: CancellationException) {
                     throw error

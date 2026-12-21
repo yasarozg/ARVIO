@@ -6,6 +6,7 @@ import com.arflix.tv.data.model.AnimeStructuringStyle
 import com.arflix.tv.data.model.AutoplayLimits
 
 import android.content.Context
+import android.net.Uri
 import android.graphics.Bitmap
 import coil.Coil
 import androidx.annotation.StringRes
@@ -1718,6 +1719,38 @@ class SettingsViewModel @Inject constructor(
             } finally {
                 manualTrackingSync = false
                 _uiState.value = _uiState.value.copy(isSyncing = traktSyncService.isSyncing.value)
+            }
+        }
+    }
+
+    fun exportLocalBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = cloudSyncRepository.buildLocalBackupJson()
+                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    ?: error("Could not open backup destination")
+                AppLogger.breadcrumb("LocalBackup", "export_success bytes=${json.length}", "info")
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_exported), toastType = ToastType.SUCCESS)
+            } catch (error: Exception) {
+                AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "export"))
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(error.message.orEmpty())), toastType = ToastType.ERROR)
+            }
+        }
+    }
+
+    fun importLocalBackup(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Could not open backup file")
+                if (cloudSyncRepository.restoreLocalBackupJson(json) != CloudSyncRepository.RestoreResult.RESTORED) {
+                    error("The selected file is not a valid ARVIO local backup")
+                }
+                AppLogger.breadcrumb("LocalBackup", "restore_success bytes=${json.length}", "info")
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_restored), toastType = ToastType.SUCCESS)
+            } catch (error: Exception) {
+                AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "import"))
+                _uiState.value = _uiState.value.copy(toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(error.message.orEmpty())), toastType = ToastType.ERROR)
             }
         }
     }

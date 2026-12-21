@@ -9,6 +9,8 @@ import androidx.compose.ui.text.font.FontWeight
 import com.arflix.tv.data.model.AnimeStructuringStyle
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.arflix.tv.server.PhoneInputServer
 import com.arflix.tv.ui.components.LocalBottomBarInset
 import com.arflix.tv.updater.installableApk
@@ -715,6 +717,12 @@ fun SettingsScreen(
     val isTouchDevice = LocalDeviceType.current.isTouchDevice()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val exportLocalBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri -> uri?.let(viewModel::exportLocalBackup) }
+    val importLocalBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> uri?.let(viewModel::importLocalBackup) }
     val isRtlLayoutDirection = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     val sections = remember {
@@ -971,7 +979,7 @@ fun SettingsScreen(
             "catalogs" -> uiState.catalogs.size + 2 // Add + Import + Built-in collections toggle + catalogs
             "stremio" -> stremioAddons.size + 2 // rows + refresh + community + add button
             "plugins" -> pluginsMaxIndex
-            "accounts" -> 24 // Includes manual cloud push/pull, About & Credits and device-local usage opt-in.
+            "accounts" -> 26 // Includes manual cloud push/pull, About & Credits, usage and local backup.
             else -> 0
         }
     }
@@ -2124,6 +2132,8 @@ fun SettingsScreen(
                                                 20 -> openExternalUrl(context, ACCOUNT_DELETION_URL)
                                                 21 -> showCredits = true
                                                 22 -> viewModel.setUsageStatisticsEnabled(!uiState.usageStatisticsEnabled)
+                                                25 -> exportLocalBackupLauncher.launch("arvio-backup.json")
+                                                26 -> importLocalBackupLauncher.launch(arrayOf("application/json", "text/plain"))
                                             }
                                         }
                                         "plugins" -> {
@@ -2886,6 +2896,8 @@ fun SettingsScreen(
                             onForceCloudPush = { viewModel.forceCloudPushOnly() },
                             onForceCloudPull = { viewModel.forceCloudPullOnly() },
                             onForceTraktSync = { viewModel.forceTraktSync() },
+                            onExportLocalBackup = { exportLocalBackupLauncher.launch("arvio-backup.json") },
+                            onImportLocalBackup = { importLocalBackupLauncher.launch(arrayOf("application/json", "text/plain")) },
                             onSwitchProfile = onSwitchProfile,
                             onCheckUpdates = { viewModel.checkForAppUpdates(force = true, showNoUpdateFeedback = true) },
                             onInstallUpdate = { viewModel.installAppUpdateOrRequestPermission() },
@@ -7505,6 +7517,8 @@ private fun tvSettingsFocusedHelp(section: String, focusedIndex: Int): TvSetting
             22 -> TvSettingsHelp(stringResource(R.string.settings_account_data_deletion), stringResource(R.string.settings_account_data_deletion_desc))
             23 -> TvSettingsHelp(stringResource(R.string.about_credits), stringResource(R.string.about_credits_description))
             24 -> TvSettingsHelp(stringResource(R.string.settings_usage_statistics), stringResource(R.string.settings_usage_statistics_desc))
+            25 -> TvSettingsHelp(stringResource(R.string.local_backup_export), stringResource(R.string.local_backup_export_desc))
+            26 -> TvSettingsHelp(stringResource(R.string.local_backup_import), stringResource(R.string.local_backup_import_desc))
             else -> TvSettingsHelp(stringResource(R.string.settings_help_account_data), stringResource(R.string.settings_help_account_data_desc))
         }
         else -> TvSettingsHelp(stringResource(R.string.settings_help_setting), stringResource(R.string.settings_help_setting_desc))
@@ -11358,6 +11372,8 @@ private fun AccountsSettings(
     onForceCloudPush: () -> Unit,
     onForceCloudPull: () -> Unit,
     onForceTraktSync: () -> Unit = {},
+    onExportLocalBackup: () -> Unit = {},
+    onImportLocalBackup: () -> Unit = {},
     onSwitchProfile: () -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
@@ -11772,6 +11788,24 @@ private fun AccountsSettings(
             isFocused = focusedIndex == 24,
             onToggle = onUsageStatisticsToggle,
             modifier = Modifier.settingsFocusSlot(24)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        SettingsActionRow(
+            title = stringResource(R.string.local_backup_export),
+            description = stringResource(R.string.local_backup_export_desc),
+            actionLabel = stringResource(R.string.export),
+            isFocused = focusedIndex == 25,
+            onClick = onExportLocalBackup,
+            modifier = Modifier.settingsFocusSlot(25)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        SettingsActionRow(
+            title = stringResource(R.string.local_backup_import),
+            description = stringResource(R.string.local_backup_import_desc),
+            actionLabel = stringResource(R.string.restore),
+            isFocused = focusedIndex == 26,
+            onClick = onImportLocalBackup,
+            modifier = Modifier.settingsFocusSlot(26)
         )
     }
 }

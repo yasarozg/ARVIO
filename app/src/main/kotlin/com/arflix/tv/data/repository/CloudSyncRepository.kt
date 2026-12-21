@@ -822,6 +822,35 @@ class CloudSyncRepository @Inject constructor(
      */
     suspend fun buildCloudSnapshotJson(): String = withContext(Dispatchers.IO) { buildCloudSnapshotJsonOffMain() }
 
+    /** Local-only export: unlike cloud upload, this keeps local IPTV credentials in the JSON. */
+    suspend fun buildLocalBackupJson(): String = withContext(Dispatchers.IO) {
+        JSONObject(buildCloudSnapshotJsonOffMain()).apply {
+            put("localBackupVersion", 1)
+            put("backupType", "arvio-local-json")
+            put("exportedAt", System.currentTimeMillis())
+        }.toString()
+    }
+
+    suspend fun restoreLocalBackupJson(payload: String): RestoreResult =
+        withContext(Dispatchers.IO + BackgroundThreadPriority) {
+            cloudSyncMutex.withLock {
+                try {
+                    val root = JSONObject(payload)
+                    if (root.optString("backupType") != "arvio-local-json" || root.optInt("localBackupVersion", 0) < 1) {
+                        return@withLock RestoreResult.FAILED
+                    }
+                    invalidationBus.suppressDuringRemoteApply { applyCloudPayload(root.toString()) }
+                    markCloudPayloadApplied(root.toString(), root.toString().hashCode())
+                    AppLogger.breadcrumb("CloudSync", "local_backup_restored", "info")
+                    RestoreResult.RESTORED
+                } catch (e: Throwable) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    AppLogger.recordException(e, mapOf("error_area" to "CloudSync", "cloud_flow" to "local_backup_restore"))
+                    RestoreResult.FAILED
+                }
+            }
+        }
+
     private suspend fun buildCloudSnapshotJsonOffMain(): String {
         val prefs = context.settingsDataStore.data.first()
         val root = JSONObject()
