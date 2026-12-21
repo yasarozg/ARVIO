@@ -971,7 +971,7 @@ fun SettingsScreen(
             "catalogs" -> uiState.catalogs.size + 2 // Add + Import + Built-in collections toggle + catalogs
             "stremio" -> stremioAddons.size + 2 // rows + refresh + community + add button
             "plugins" -> pluginsMaxIndex
-            "accounts" -> 22 // Includes About & Credits and device-local usage opt-in.
+            "accounts" -> 24 // Includes manual cloud push/pull, About & Credits and device-local usage opt-in.
             else -> 0
         }
     }
@@ -1684,6 +1684,7 @@ fun SettingsScreen(
                                                 12 -> viewModel.cycleAutoPlayMinQuality()
                                                 43 -> viewModel.cycleAutoPlayMaxQuality()
                                                 44 -> viewModel.cycleAutoPlayMaxSize()
+                                                45 -> viewModel.cycleBufferingLevel()
                                                 13 -> viewModel.setTrailerAutoPlay(!uiState.trailerAutoPlay)
                                                 14 -> viewModel.setTrailerSoundEnabled(!uiState.trailerSoundEnabled)
                                                 15 -> viewModel.cycleFrameRateMatchingMode()
@@ -2883,6 +2884,8 @@ fun SettingsScreen(
                             onTrackingReadMode = viewModel::setTrackingReadMode,
                             onTrackingWriteTarget = viewModel::setTrackingWriteTarget,
                             onForceCloudSync = { viewModel.forceCloudSyncNow() },
+                            onForceCloudPush = { viewModel.forceCloudPushOnly() },
+                            onForceCloudPull = { viewModel.forceCloudPullOnly() },
                             onForceTraktSync = { viewModel.forceTraktSync() },
                             onSwitchProfile = onSwitchProfile,
                             onCheckUpdates = { viewModel.checkForAppUpdates(force = true, showNoUpdateFeedback = true) },
@@ -7493,14 +7496,16 @@ private fun tvSettingsFocusedHelp(section: String, focusedIndex: Int): TvSetting
             12 -> TvSettingsHelp(stringResource(R.string.usenet_title), stringResource(R.string.usenet_settings_desc))
             13 -> TvSettingsHelp("Discord RPC", stringResource(R.string.discord_rpc_help_desc))
             14 -> TvSettingsHelp(stringResource(R.string.force_cloud_sync), stringResource(R.string.settings_help_force_sync_desc))
-            15 -> TvSettingsHelp(stringResource(R.string.settings_force_trakt_sync), stringResource(R.string.settings_force_trakt_sync_desc))
-            16 -> TvSettingsHelp(stringResource(R.string.settings_help_app_updates), stringResource(R.string.settings_help_app_updates_desc))
-            17 -> TvSettingsHelp(stringResource(R.string.settings_quiet_update_notifications), stringResource(R.string.settings_quiet_update_notifications_desc))
-            18 -> TvSettingsHelp(stringResource(R.string.settings_diagnostics_sharing), stringResource(R.string.settings_diagnostics_sharing_desc))
-            19 -> TvSettingsHelp(stringResource(R.string.settings_privacy_policy), stringResource(R.string.settings_privacy_policy_desc))
-            20 -> TvSettingsHelp(stringResource(R.string.settings_account_data_deletion), stringResource(R.string.settings_account_data_deletion_desc))
-            21 -> TvSettingsHelp(stringResource(R.string.about_credits), stringResource(R.string.about_credits_description))
-            22 -> TvSettingsHelp(stringResource(R.string.settings_usage_statistics), stringResource(R.string.settings_usage_statistics_desc))
+            15 -> TvSettingsHelp(stringResource(R.string.settings_force_push), stringResource(R.string.settings_force_push_desc))
+            16 -> TvSettingsHelp(stringResource(R.string.settings_force_pull), stringResource(R.string.settings_force_pull_desc))
+            17 -> TvSettingsHelp(stringResource(R.string.settings_force_trakt_sync), stringResource(R.string.settings_force_trakt_sync_desc))
+            18 -> TvSettingsHelp(stringResource(R.string.settings_help_app_updates), stringResource(R.string.settings_help_app_updates_desc))
+            19 -> TvSettingsHelp(stringResource(R.string.settings_quiet_update_notifications), stringResource(R.string.settings_quiet_update_notifications_desc))
+            20 -> TvSettingsHelp(stringResource(R.string.settings_diagnostics_sharing), stringResource(R.string.settings_diagnostics_sharing_desc))
+            21 -> TvSettingsHelp(stringResource(R.string.settings_privacy_policy), stringResource(R.string.settings_privacy_policy_desc))
+            22 -> TvSettingsHelp(stringResource(R.string.settings_account_data_deletion), stringResource(R.string.settings_account_data_deletion_desc))
+            23 -> TvSettingsHelp(stringResource(R.string.about_credits), stringResource(R.string.about_credits_description))
+            24 -> TvSettingsHelp(stringResource(R.string.settings_usage_statistics), stringResource(R.string.settings_usage_statistics_desc))
             else -> TvSettingsHelp(stringResource(R.string.settings_help_account_data), stringResource(R.string.settings_help_account_data_desc))
         }
         else -> TvSettingsHelp(stringResource(R.string.settings_help_setting), stringResource(R.string.settings_help_setting_desc))
@@ -11351,6 +11356,8 @@ private fun AccountsSettings(
     onCancelTrakt: () -> Unit = {},
     onDisconnectTrakt: () -> Unit,
     onForceCloudSync: () -> Unit,
+    onForceCloudPush: () -> Unit,
+    onForceCloudPull: () -> Unit,
     onForceTraktSync: () -> Unit = {},
     onSwitchProfile: () -> Unit,
     onCheckUpdates: () -> Unit,
@@ -11365,6 +11372,21 @@ private fun AccountsSettings(
     onNavigateToTelegram: () -> Unit = {},
     onNavigateToUsenet: () -> Unit = {}
 ) {
+    var showForcePullConfirmDialog by remember { mutableStateOf(false) }
+
+    if (showForcePullConfirmDialog) {
+        AccountDisconnectConfirmDialog(
+            title = stringResource(R.string.settings_cloud_pull_confirm_title),
+            description = stringResource(R.string.settings_cloud_pull_confirm_desc),
+            confirmLabel = stringResource(R.string.settings_cloud_restore),
+            onConfirm = {
+                showForcePullConfirmDialog = false
+                onForceCloudPull()
+            },
+            onDismiss = { showForcePullConfirmDialog = false }
+        )
+    }
+
     Column {
         if (LocalDeviceType.current.isTouchDevice()) {
             Text(
@@ -11625,6 +11647,28 @@ private fun AccountsSettings(
         Spacer(modifier = Modifier.height(16.dp))
 
         SettingsActionRow(
+            title = stringResource(R.string.settings_force_push),
+            description = stringResource(R.string.settings_force_push_desc),
+            actionLabel = if (isForceCloudSyncing) stringResource(R.string.settings_badge_syncing) else stringResource(R.string.settings_action_push),
+            isFocused = focusedIndex == 15,
+            onClick = { if (!isForceCloudSyncing) onForceCloudPush() },
+            modifier = Modifier.settingsFocusSlot(15)
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SettingsActionRow(
+            title = stringResource(R.string.settings_force_pull),
+            description = stringResource(R.string.settings_force_pull_desc),
+            actionLabel = if (isForceCloudSyncing) stringResource(R.string.settings_badge_syncing) else stringResource(R.string.settings_action_pull),
+            isFocused = focusedIndex == 16,
+            onClick = { if (!isForceCloudSyncing) showForcePullConfirmDialog = true },
+            modifier = Modifier.settingsFocusSlot(16)
+        )
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        SettingsActionRow(
             title = stringResource(R.string.settings_force_trakt_sync),
             description = if (trackingUiState.isSyncing) {
                 stringResource(R.string.settings_syncing_trakt_now)
@@ -11632,9 +11676,9 @@ private fun AccountsSettings(
                 stringResource(R.string.settings_force_trakt_sync_desc)
             },
             actionLabel = if (trackingUiState.isSyncing) stringResource(R.string.settings_badge_syncing) else stringResource(R.string.settings_badge_sync),
-            isFocused = focusedIndex == 15,
+            isFocused = focusedIndex == 17,
             onClick = { if (!trackingUiState.isSyncing) onForceTraktSync() },
-            modifier = Modifier.settingsFocusSlot(15)
+            modifier = Modifier.settingsFocusSlot(17)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11662,11 +11706,11 @@ private fun AccountsSettings(
                 updateStatus is com.arflix.tv.updater.UpdateStatus.UpdateAvailable -> stringResource(R.string.settings_badge_update)
                 else -> stringResource(R.string.settings_badge_check)
             },
-            isFocused = focusedIndex == 16,
+            isFocused = focusedIndex == 18,
             onClick = {
                 if (updateStatus is com.arflix.tv.updater.UpdateStatus.ReadyToInstall) onInstallUpdate() else onCheckUpdates()
             },
-            modifier = Modifier.settingsFocusSlot(16)
+            modifier = Modifier.settingsFocusSlot(18)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11675,9 +11719,9 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_quiet_update_notifications),
             subtitle = stringResource(R.string.settings_quiet_update_notifications_desc),
             isEnabled = quietUpdateNotifications,
-            isFocused = focusedIndex == 17,
+            isFocused = focusedIndex == 19,
             onToggle = onQuietUpdateNotificationsToggle,
-            modifier = Modifier.settingsFocusSlot(17)
+            modifier = Modifier.settingsFocusSlot(19)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11686,9 +11730,9 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_diagnostics_sharing),
             subtitle = stringResource(R.string.settings_diagnostics_sharing_desc),
             isEnabled = diagnosticsSharingEnabled,
-            isFocused = focusedIndex == 18,
+            isFocused = focusedIndex == 20,
             onToggle = onDiagnosticsSharingToggle,
-            modifier = Modifier.settingsFocusSlot(18)
+            modifier = Modifier.settingsFocusSlot(20)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11697,9 +11741,9 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_privacy_policy),
             description = stringResource(R.string.settings_privacy_policy_desc),
             actionLabel = stringResource(R.string.settings_badge_open),
-            isFocused = focusedIndex == 19,
+            isFocused = focusedIndex == 21,
             onClick = onOpenPrivacy,
-            modifier = Modifier.settingsFocusSlot(19)
+            modifier = Modifier.settingsFocusSlot(21)
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -11708,27 +11752,27 @@ private fun AccountsSettings(
             title = stringResource(R.string.settings_account_data_deletion),
             description = stringResource(R.string.settings_account_data_deletion_desc),
             actionLabel = stringResource(R.string.settings_badge_open),
-            isFocused = focusedIndex == 20,
+            isFocused = focusedIndex == 22,
             onClick = onOpenDataDeletion,
-            modifier = Modifier.settingsFocusSlot(20)
+            modifier = Modifier.settingsFocusSlot(22)
         )
         Spacer(modifier = Modifier.height(16.dp))
         SettingsActionRow(
             title = stringResource(R.string.about_credits),
             description = stringResource(R.string.about_credits_description),
             actionLabel = stringResource(R.string.settings_badge_open),
-            isFocused = focusedIndex == 21,
+            isFocused = focusedIndex == 23,
             onClick = onOpenCredits,
-            modifier = Modifier.settingsFocusSlot(21)
+            modifier = Modifier.settingsFocusSlot(23)
         )
         Spacer(modifier = Modifier.height(16.dp))
         SettingsToggleRow(
             title = stringResource(R.string.settings_usage_statistics),
             subtitle = stringResource(R.string.settings_usage_statistics_desc),
             isEnabled = usageStatisticsEnabled,
-            isFocused = focusedIndex == 22,
+            isFocused = focusedIndex == 24,
             onToggle = onUsageStatisticsToggle,
-            modifier = Modifier.settingsFocusSlot(22)
+            modifier = Modifier.settingsFocusSlot(24)
         )
     }
 }
