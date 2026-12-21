@@ -2734,9 +2734,20 @@ fun LiveTvScreen(
         lastTunedChannelId = current
     }
 
+    fun canStartLiveChannel(channel: EnrichedChannel): Boolean {
+        if (!viewModel.requiresVpnForLiveChannel(channel.source) || viewModel.isVpnActive()) return true
+        android.widget.Toast.makeText(
+            context,
+            "${context.getString(R.string.live_vpn_required_title)}: ${context.getString(R.string.live_vpn_required_message)}",
+            android.widget.Toast.LENGTH_LONG,
+        ).show()
+        return false
+    }
+
     // Tune straight to a channel without leaving fullscreen. Shared by zapping
     // and by the previous-channel jump so both leave the same state behind.
     fun tuneToDisplayChannel(channel: EnrichedChannel) {
+        if (!canStartLiveChannel(channel)) return
         noteGuideUserNavigation()
         playingChannelId = channel.id
         focusedChannelId = channel.id
@@ -3007,6 +3018,7 @@ fun LiveTvScreen(
     }
 
     fun playVariant(channel: EnrichedChannel) {
+        if (!canStartLiveChannel(channel)) return
         noteGuideUserNavigation()
         val displayId = displayChannelIdFor(channel.id, visibleEnrichedState.value.index.byId, variantGroups) ?: channel.id
         playingChannelId = channel.id
@@ -3021,6 +3033,7 @@ fun LiveTvScreen(
 
     fun playProgramInMini(channel: EnrichedChannel, program: IptvProgram?) {
         if (program?.catchupAvailable == false) return
+        if (!canStartLiveChannel(channel)) return
         noteGuideUserNavigation()
         val playbackChannel = if (program != null) {
             catchupPlaybackVariant(channel, visibleChannels)
@@ -3057,6 +3070,7 @@ fun LiveTvScreen(
     DisposableEffect(Unit) { onDispose { viewModel.sportsPreferences.setWatchingEvent(null) } }
 
     fun playLiveFullscreen(channel: EnrichedChannel) {
+        if (!canStartLiveChannel(channel)) return
         if (sportsFailover?.covers(channel.id) != true) {
             sportsFailover = null
             viewModel.sportsPreferences.setWatchingEvent(null)
@@ -3263,6 +3277,7 @@ fun LiveTvScreen(
     var liveRetuneOnSelect by remember { mutableStateOf(false) }
 
     fun selectChannel(channel: EnrichedChannel) {
+        if (!canStartLiveChannel(channel)) return
         val sameChannel = isSamePlayingChannel(channel)
         // The dismissed Busy left this channel with nothing playing, so expanding it alone would stay blank.
         if (sameChannel && liveRetuneOnSelect) liveRetuneSignal++
@@ -3315,6 +3330,7 @@ fun LiveTvScreen(
     fun playProgramInFullscreen(program: IptvProgram?, targetChannel: EnrichedChannel? = null) {
         if (program?.catchupAvailable == false) return
         val channel = targetChannel ?: playingChannel
+        if (channel != null && !canStartLiveChannel(channel)) return
         if (program != playingCatchupProgram) {
             catchupPlaybackOffsetMs = 0L
         }
@@ -3343,6 +3359,7 @@ fun LiveTvScreen(
     var lastChannelDigitAt by remember { mutableStateOf(0L) }
 
     fun tuneChannelNumber(channel: EnrichedChannel) {
+        if (!canStartLiveChannel(channel)) return
         noteGuideUserNavigation()
         playingChannelId = channel.id
         focusedChannelId = channel.id
@@ -4100,6 +4117,15 @@ fun LiveTvScreen(
         if (liveRetuneOnSelect) playbackDiagnostic = null
         liveRetuneOnSelect = false
         val sourceChannel = playingChannel?.source
+        if (sourceChannel != null && viewModel.requiresVpnForLiveChannel(sourceChannel) && !viewModel.isVpnActive()) {
+            playerIsBuffering = false
+            playbackDiagnostic = PlaybackDiagnostic(
+                title = context.getString(R.string.live_vpn_required_title),
+                detail = context.getString(R.string.live_vpn_required_message),
+                severity = PlaybackDiagnosticSeverity.Warning,
+            )
+            return@LaunchedEffect
+        }
         val admission = liveStreamGate.tune(sourceChannel)
         if (admission is LiveTvGateResult.Busy) {
             playerIsBuffering = false
@@ -5147,6 +5173,8 @@ fun LiveTvScreen(
                     },
                     lockedGroupKeys = lockedGroupSet,
                     onToggleCategoryLock = ::requestCategoryLockToggle,
+                    vpnRequiredGroupKeys = state.vpnRequiredGroups.toSet(),
+                    onToggleCategoryVpn = viewModel::toggleVpnRequiredGroup,
                     onFocusEnter = {
                         if (focusZone != LiveTvFocusZone.TOPBAR) {
                             focusZone = LiveTvFocusZone.CATEGORY_LIST

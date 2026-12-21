@@ -2036,6 +2036,10 @@
     <string name="live_menu_unhide_category">Unhide group</string>
     <string name="live_menu_lock_category">Lock with profile PIN</string>
     <string name="live_menu_unlock_category">Remove PIN lock</string>
+    <string name="live_menu_enable_vpn_requirement">Require VPN</string>
+    <string name="live_menu_disable_vpn_requirement">Allow without VPN</string>
+    <string name="live_vpn_required_title">VPN required</string>
+    <string name="live_vpn_required_message">This category requires an active VPN connection. Connect a VPN and try again.</string>
     <string name="live_group_enter_pin">Enter PIN to open this group</string>
     <string name="live_group_pin_incorrect">Incorrect PIN</string>
     <string name="live_group_pin_required_title">Profile PIN required</string>

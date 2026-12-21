@@ -1387,6 +1387,8 @@ fun HomeScreen(
     // ── IPTV + service-collection hero player state ──
     val isHeroIptv = displayHeroItem != null && viewModel.isIptvItem(displayHeroItem)
     val iptvChannelsVersion by viewModel.iptvChannelsVersion.collectAsStateWithLifecycle()
+    val vpnRequiredGroups by viewModel.vpnRequiredGroups.collectAsStateWithLifecycle()
+    val previewNetworkState by viewModel.previewNetworkState.collectAsStateWithLifecycle()
     val isHeroCollection = displayHeroItem != null && viewModel.isCollectionItem(displayHeroItem)
     // Track service-collection "played once" — after the video ends we stop
     // re-spawning the player until the user focuses a *different* service.
@@ -1403,7 +1405,7 @@ fun HomeScreen(
         ?.takeIf { heroVideoAllowed && isHeroCollection && collectionVideoFinishedId != it.id }
         ?.let { viewModel.getCollectionHeroVideoUrl(it) }
     var heroIptvPreviewGate by remember { mutableStateOf<HomeIptvPreviewGate?>(null) }
-    LaunchedEffect(displayHeroItem?.id, isHeroIptv, iptvChannelsVersion, isHomeStarted) {
+    LaunchedEffect(displayHeroItem?.id, isHeroIptv, iptvChannelsVersion, isHomeStarted, vpnRequiredGroups, previewNetworkState) {
         heroIptvPreviewGate = displayHeroItem?.takeIf { isHeroIptv }?.let { viewModel.iptvPreviewGate(it.id) }
     }
     val heroVideoUrl = when {
@@ -1416,7 +1418,8 @@ fun HomeScreen(
         serviceHeroVideoUrl != null -> serviceHeroVideoUrl
         suppressHeroVideoPlayback -> null
         // The gate's effect keys on the channels version, so this re-evaluates once resolveIptvChannels() finds the channel.
-        isHeroIptv -> homeIptvPreviewUrl(displayHeroItem?.id, heroIptvPreviewGate, viewModel::getIptvStreamUrl)
+        isHeroIptv && displayHeroItem?.let { viewModel.canPreviewIptvChannel(it.id) } == true ->
+            homeIptvPreviewUrl(displayHeroItem?.id, heroIptvPreviewGate, viewModel::getIptvStreamUrl)
         else -> null
     }
     // A focused channel card whose channel isn't known yet: look it up now rather than

@@ -437,6 +437,7 @@ data class IptvCloudProfileState(
     val favoriteChannels: List<String> = emptyList(),
     val hiddenGroups: List<String> = emptyList(),
     val lockedGroups: List<String> = emptyList(),
+    val vpnRequiredGroups: List<String> = emptyList(),
     val groupOrder: List<String> = emptyList(),
     val groupOrderSchema: Int = 0,
     val sortOrder: String = "provider",
@@ -5687,6 +5688,7 @@ class IptvRepository @Inject constructor(
         val prefs = context.settingsDataStore.data.first()
         val hiddenRaw = prefs[hiddenGroupsKeyFor(safeProfileId)].orEmpty()
         val lockedRaw = prefs[lockedGroupsKeyFor(safeProfileId)].orEmpty()
+        val vpnRequiredRaw = prefs[vpnRequiredGroupsKeyFor(safeProfileId)].orEmpty()
         val orderRaw = prefs[groupOrderKeyFor(safeProfileId)].orEmpty()
         val orderSchema = prefs[groupOrderSchemaKeyFor(safeProfileId)]?.toIntOrNull() ?: 0
         val playlistsRaw = prefs[playlistsKeyFor(safeProfileId)].orEmpty()
@@ -5737,6 +5739,7 @@ class IptvRepository @Inject constructor(
                     )
                 }.getOrDefault(emptyList())
             } else emptyList(),
+            vpnRequiredGroups = decodeVpnRequiredGroups(vpnRequiredRaw, validSourceIds),
             groupOrder = if (orderSchema == IPTV_GROUP_ORDER_SCHEMA && orderRaw.isNotBlank()) {
                 runCatching {
                     val type = TypeToken.getParameterized(List::class.java, String::class.java).type
@@ -5858,6 +5861,7 @@ class IptvRepository @Inject constructor(
         }
         val normalizedHiddenGroups = normalizeCloudGroupKeys(state.hiddenGroups)
         val normalizedLockedGroups = normalizeCloudGroupKeys(state.lockedGroups)
+        val normalizedVpnRequiredGroups = normalizeCloudGroupKeys(state.vpnRequiredGroups)
         val normalizedGroupOrder = state.groupOrder
             .takeIf { state.groupOrderSchema >= IPTV_GROUP_ORDER_SCHEMA }
             .orEmpty()
@@ -5908,6 +5912,8 @@ class IptvRepository @Inject constructor(
             else prefs[hiddenGroupsKeyFor(safeProfileId)] = gson.toJson(normalizedHiddenGroups)
             if (normalizedLockedGroups.isEmpty()) prefs.remove(lockedGroupsKeyFor(safeProfileId))
             else prefs[lockedGroupsKeyFor(safeProfileId)] = gson.toJson(normalizedLockedGroups)
+            if (normalizedVpnRequiredGroups.isEmpty()) prefs.remove(vpnRequiredGroupsKeyFor(safeProfileId))
+            else prefs[vpnRequiredGroupsKeyFor(safeProfileId)] = gson.toJson(normalizedVpnRequiredGroups)
             if (normalizedGroupOrder.isEmpty()) prefs.remove(groupOrderKeyFor(safeProfileId))
             else prefs[groupOrderKeyFor(safeProfileId)] = gson.toJson(normalizedGroupOrder)
             prefs[groupOrderSchemaKeyFor(safeProfileId)] = IPTV_GROUP_ORDER_SCHEMA.toString()

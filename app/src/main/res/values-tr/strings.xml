@@ -195,4 +195,9 @@
     <string name="home_billboard_watch">İzle</string>
     <string name="addon_public_guide">Eklenti kanalları için rehber</string>
     <string name="addon_public_guide_desc">Rehberi olmayan eklenti kanallarının TV rehberini, ülkelerine ait ücretsiz bir genel rehberden doldurur. Kendi rehberlerin her zaman önce gelir.</string>
+    <string name="live_menu_enable_vpn_requirement">VPN zorunlu yap</string>
+    <string name="live_menu_disable_vpn_requirement">VPN olmadan izin ver</string>
+    <string name="live_vpn_required_title">VPN gerekli</string>
+    <string name="live_vpn_required_message">Bu kategori için etkin bir VPN bağlantısı gerekli. VPN\'i açıp tekrar deneyin.</string>
+    <string name="trakt_sync_warning">Trakt senkronizasyonu dikkat gerektiriyor</string>
 </resources>
