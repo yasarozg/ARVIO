@@ -404,6 +404,8 @@ internal const val HOME_BILLBOARD_ROW = 77
 internal const val STORAGE_ROW = 79
 /** Settings > Interface: custom poster URL template for title cards (issue #1209). */
 internal const val CUSTOM_POSTER_ROW = 88
+/** Settings > Interface: show future TV episodes in series details. */
+internal const val SHOW_UNAIRED_EPISODES_ROW = 89
 
 @Composable
 internal fun playbackBufferLabel(size: com.arflix.tv.ui.screens.player.PlaybackBufferSize): String = stringResource(
@@ -444,7 +446,7 @@ internal fun tvGeneralRowsForSection(section: String): List<Int> {
         "playback" -> listOf(10, 11, AUTO_SOURCE_FAILOVER_ROW, EXTERNAL_PLAYER_ROW, 12, 43, 44, 55, P2P_TORRENTS_ROW) +
             (if (com.arflix.tv.ui.screens.player.preview.SEEK_THUMBNAILS_AVAILABLE) listOf(SEEK_THUMBNAILS_ROW) else emptyList()) +
             listOf(13, 14, 34, 37, 16, 15, 40, 27, VOD_BUFFER_ROW, LIVE_BUFFER_ROW, LIVE_TIMESHIFT_ROW, ADDON_PUBLIC_GUIDE_ROW, 53, 54, 60, STORAGE_ROW)
-        "appearance" -> listOf(17, CUSTOM_POSTER_ROW, 49, HOME_BILLBOARD_ROW, 50, 18, 20, 21, 24, 23, 22, 41, 61, 46, 36, 47, 56, 57) +
+        "appearance" -> listOf(17, CUSTOM_POSTER_ROW, 49, HOME_BILLBOARD_ROW, 50, 18, 20, 21, 24, 23, 22, 41, SHOW_UNAIRED_EPISODES_ROW, 46, 36, 47, 56, 57) +
             (if (com.arflix.tv.ui.components.KidsNavigation.hideLiveTv) emptyList() else listOf(58)) + 59
         // News: the tab switch, then what the tab shows. Kids profiles never get the section.
         "news" -> if (com.arflix.tv.ui.components.KidsNavigation.hideLiveTv) emptyList() else listOf(NEWS_TAB_ROW, 62, 63)
@@ -738,6 +740,13 @@ fun SettingsScreen(
         ActivityResultContracts.OpenDocument()
     ) { uri -> uri?.let(viewModel::importLocalBackup) }
     fun launchLocalBackupExport() {
+        // TV builds should not depend on a file-picker app. Save directly to
+        // Downloads (or the app-owned external files directory) so the backup
+        // is always created even on TVs where DocumentsUI is disabled.
+        if (!isTouchDevice) {
+            viewModel.exportLocalBackupToAppStorage()
+            return
+        }
         val createDocumentIntent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
@@ -1756,7 +1765,7 @@ fun SettingsScreen(
                                                 21 -> viewModel.cycleClockFormat()
                                                 22 -> viewModel.setShowBudget(!uiState.showBudget)
                                                 41 -> viewModel.setShowEpisodeRatings(!uiState.showEpisodeRatings)
-                                                61 -> viewModel.setShowUnairedEpisodes(!uiState.showUnairedEpisodes)
+                                                SHOW_UNAIRED_EPISODES_ROW -> viewModel.setShowUnairedEpisodes(!uiState.showUnairedEpisodes)
                                                 46 -> viewModel.cycleAnimeStructuringStyle()
                                                  36 -> viewModel.setSmoothScrolling(!uiState.smoothScrolling)
                                                 23 -> viewModel.setSpoilerBlurEnabled(!uiState.spoilerBlurEnabled)
@@ -7897,7 +7906,7 @@ private fun TvGeneralSettingsRows(
                 21 -> SettingsRecomposeScope { SettingsRow(Icons.Default.Schedule, stringResource(R.string.clock_format), stringResource(R.string.clock_format_desc), if (clockFormat == "12h") "12-hour" else "24-hour", focusedIndex == localIndex, onClockFormatClick, Modifier.settingsFocusSlot(localIndex)) }
                 22 -> SettingsRecomposeScope { SettingsToggleRow(stringResource(R.string.show_budget), stringResource(R.string.show_budget_desc), showBudget, focusedIndex == localIndex, onShowBudgetToggle, Modifier.settingsFocusSlot(localIndex)) }
                 41 -> SettingsRecomposeScope { SettingsToggleRow(stringResource(R.string.show_episode_ratings), stringResource(R.string.show_episode_ratings_desc), showEpisodeRatings, focusedIndex == localIndex, onShowEpisodeRatingsToggle, Modifier.settingsFocusSlot(localIndex)) }
-                61 -> SettingsRecomposeScope { SettingsToggleRow(stringResource(R.string.show_unaired_episodes), stringResource(R.string.show_unaired_episodes_desc), showUnairedEpisodes, focusedIndex == localIndex, onShowUnairedEpisodesToggle, Modifier.settingsFocusSlot(localIndex)) }
+                SHOW_UNAIRED_EPISODES_ROW -> SettingsRecomposeScope { SettingsToggleRow(stringResource(R.string.show_unaired_episodes), stringResource(R.string.show_unaired_episodes_desc), showUnairedEpisodes, focusedIndex == localIndex, onShowUnairedEpisodesToggle, Modifier.settingsFocusSlot(localIndex)) }
                 46 -> SettingsRecomposeScope { SettingsRow(
                     icon = Icons.Default.SwapHoriz,
                     title = stringResource(R.string.anime_episode_structuring),
@@ -8455,9 +8464,9 @@ private fun GeneralSettings(
             title = stringResource(R.string.show_unaired_episodes),
             subtitle = stringResource(R.string.show_unaired_episodes_desc),
             isEnabled = showUnairedEpisodes,
-            isFocused = focusedIndex == 61,
+            isFocused = focusedIndex == SHOW_UNAIRED_EPISODES_ROW,
             onToggle = onShowUnairedEpisodesToggle,
-            modifier = Modifier.settingsFocusSlot(61)
+            modifier = Modifier.settingsFocusSlot(SHOW_UNAIRED_EPISODES_ROW)
         )
         Spacer(modifier = Modifier.height(10.dp))
         SettingsRow(

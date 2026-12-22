@@ -1777,7 +1777,50 @@ class SettingsViewModel @Inject constructor(
                     toastType = ToastType.SUCCESS
                 )
             } catch (error: Exception) {
-                AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "export_default"))
+                // Some TV firmware exposes neither DocumentsUI nor a usable
+                // MediaStore Downloads provider. Keep a final app-owned copy
+                // that CX Explorer can reach under Android/data.
+                runCatching {
+                    val json = cloudSyncRepository.buildLocalBackupJson()
+                    val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                        ?: context.filesDir
+                    if (!directory.exists()) directory.mkdirs()
+                    val file = File(directory, "arvio-backup.json")
+                    file.outputStream().use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    AppLogger.breadcrumb("LocalBackup", "export_app_storage_success path=${file.absolutePath} bytes=${json.length}", "info")
+                    _uiState.value = _uiState.value.copy(
+                        toastMessage = SettingsMessage.Res(R.string.local_backup_exported_to, listOf(file.absolutePath)),
+                        toastType = ToastType.SUCCESS
+                    )
+                }.onFailure { fallbackError ->
+                    AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "export_default"))
+                    AppLogger.recordException(fallbackError, mapOf("error_area" to "LocalBackup", "action" to "export_app_storage"))
+                    _uiState.value = _uiState.value.copy(
+                        toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(fallbackError.message.orEmpty())),
+                        toastType = ToastType.ERROR
+                    )
+                }
+            }
+        }
+    }
+
+    /** TV fallback: writes to a path CX Explorer can browse without DocumentsUI. */
+    fun exportLocalBackupToAppStorage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val json = cloudSyncRepository.buildLocalBackupJson()
+                val directory = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                    ?: context.filesDir
+                if (!directory.exists()) directory.mkdirs()
+                val file = File(directory, "arvio-backup.json")
+                file.outputStream().use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                AppLogger.breadcrumb("LocalBackup", "export_app_storage_success path=${file.absolutePath} bytes=${json.length}", "info")
+                _uiState.value = _uiState.value.copy(
+                    toastMessage = SettingsMessage.Res(R.string.local_backup_exported_to, listOf(file.absolutePath)),
+                    toastType = ToastType.SUCCESS
+                )
+            } catch (error: Exception) {
+                AppLogger.recordException(error, mapOf("error_area" to "LocalBackup", "action" to "export_app_storage"))
                 _uiState.value = _uiState.value.copy(
                     toastMessage = SettingsMessage.Res(R.string.local_backup_failed, listOf(error.message.orEmpty())),
                     toastType = ToastType.ERROR
