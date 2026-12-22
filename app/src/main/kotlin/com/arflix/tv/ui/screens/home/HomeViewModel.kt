@@ -657,6 +657,7 @@ class HomeViewModel @Inject constructor(
     }
 
     private data class HeroDetailsSnapshot(
+        val title: String? = null,
         val duration: String,
         val releaseDate: String?,
         val imdbRating: String,
@@ -1120,6 +1121,7 @@ class HomeViewModel @Inject constructor(
 
     private fun MediaItem.withHeroDetails(snapshot: HeroDetailsSnapshot): MediaItem {
         return copy(
+            title = snapshot.title?.takeIf { it.isNotBlank() } ?: title,
             duration = snapshot.duration.ifEmpty { duration },
             releaseDate = snapshot.releaseDate ?: releaseDate,
             imdbRating = snapshot.imdbRating.ifEmpty { imdbRating },
@@ -1140,6 +1142,7 @@ class HomeViewModel @Inject constructor(
     private fun snapshotFromCachedFullItem(item: MediaItem): HeroDetailsSnapshot? {
         val cached = mediaRepository.getCachedFullItem(item.mediaType, item.id) ?: return null
         return HeroDetailsSnapshot(
+            title = cached.title,
             duration = cached.duration,
             releaseDate = cached.releaseDate,
             imdbRating = cached.imdbRating,
@@ -1230,6 +1233,7 @@ class HomeViewModel @Inject constructor(
                 candidateOverview = details?.overview?.ifBlank { item.overview } ?: item.overview
             )
             HeroDetailsSnapshot(
+                title = details?.title,
                 duration = details?.duration.orEmpty(),
                 releaseDate = details?.releaseDate,
                 imdbRating = details?.imdbRating.orEmpty(),
@@ -5330,10 +5334,11 @@ class HomeViewModel @Inject constructor(
                         persistContinueWatchingCache(resolvedContinueWatching)
                     }
                     val mergedContinueWatching = mergeContinueWatchingResumeData(resolvedContinueWatching)
+                    val localizedContinueWatching = localizeContinueWatchingTitles(mergedContinueWatching)
                     val continueWatchingCategory = Category(
                         id = "continue_watching",
                         title = "Continue Watching",
-                        items = mergedContinueWatching.map { it.toMediaItem() }
+                        items = localizedContinueWatching.map { it.toMediaItem() }
                     )
                     continueWatchingCategory.items.forEach { mediaRepository.cacheItem(it) }
                     lastContinueWatchingItems = continueWatchingCategory.items
@@ -5412,6 +5417,25 @@ class HomeViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    /** Continue Watching can come from Trakt/local history in its original language. */
+    private suspend fun localizeContinueWatchingTitles(
+        items: List<ContinueWatchingItem>
+    ): List<ContinueWatchingItem> = coroutineScope {
+        val language = mediaRepository.contentLanguage
+        items.map { item ->
+            async {
+                if (item.id <= 0 || item.mediaType != MediaType.TV) {
+                    item
+                } else {
+                    val localizedTitle = runCatching {
+                        mediaRepository.getLightweightTvTitle(item.id, language)
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                    item.copy(title = localizedTitle ?: item.title)
+                }
+            }
+        }.awaitAll()
     }
 
     private suspend fun loadContinueWatchingFromHistory(): List<ContinueWatchingItem> {
