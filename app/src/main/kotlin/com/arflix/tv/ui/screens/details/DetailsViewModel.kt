@@ -311,6 +311,7 @@ class DetailsViewModel @Inject constructor(
     private val catalogRepository: dagger.Lazy<CatalogRepository>? = null,
     private val youTubeSearchApi: YouTubeSearchApi = YouTubeSearchApi()
 ) : ViewModel() {
+    private var showUnairedEpisodes = false
 
     /** The YouTube video id of a native YouTube card, or null for anything else. */
     private fun youTubeVideoIdOf(mediaType: MediaType, mediaId: Int): String? {
@@ -482,7 +483,7 @@ class DetailsViewModel @Inject constructor(
                             } else {
                                 cachedAnime
                             }
-                            _uiState.value = _uiState.value.copy(episodes = decorated)
+                            _uiState.value = _uiState.value.copy(episodes = episodesForDisplay(decorated))
                         }
                     } else if (seasonNumber == _uiState.value.currentSeason) {
                         val cached = mediaRepository.peekCachedSeasonEpisodes(tvId, seasonNumber)
@@ -502,7 +503,7 @@ class DetailsViewModel @Inject constructor(
                             } else {
                                 normalized
                             }
-                            _uiState.value = _uiState.value.copy(episodes = decorated)
+                            _uiState.value = _uiState.value.copy(episodes = episodesForDisplay(decorated))
                         }
                     }
                 }
@@ -533,6 +534,7 @@ class DetailsViewModel @Inject constructor(
     private fun autoPlayMinQualityKey() = profileManager.profileStringKey("auto_play_min_quality")
     private fun showBudgetKey() = profileManager.profileBooleanKey("show_budget_on_home")
     private fun showEpisodeRatingsKey() = profileManager.profileBooleanKey("show_episode_ratings")
+    private fun showUnairedEpisodesKey() = profileManager.profileBooleanKey("show_unaired_episodes")
     private fun defaultAudioLanguageKey() = profileManager.profileStringKey("default_audio_language")
     private fun animeStructuringStyleKey() = profileManager.profileStringKey(AnimeStructuringStyle.PREFERENCE_KEY)
 
@@ -607,6 +609,7 @@ class DetailsViewModel @Inject constructor(
                 val autoPlayMinQuality = normalizeAutoPlayMinQuality(prefs[autoPlayMinQualityKey()])
                 val showBudget = prefs[showBudgetKey()] ?: true
                 val showEpisodeRatings = prefs[showEpisodeRatingsKey()] ?: false
+                showUnairedEpisodes = prefs[showUnairedEpisodesKey()] ?: false
                 val preferredAudioLanguage = prefs[defaultAudioLanguageKey()]
                     ?.trim()
                     ?.takeUnless { it.isBlank() || it.startsWith("Auto", ignoreCase = true) || it.equals("None", ignoreCase = true) }
@@ -671,7 +674,7 @@ class DetailsViewModel @Inject constructor(
                     item = initialItem,
                     isInWatchlist = watchlistSaveState.wanted ?: false,
                     logoUrl = cachedLogoUrl,
-                    episodes = cachedEpisodes ?: emptyList(),
+                    episodes = episodesForDisplay(cachedEpisodes ?: emptyList()),
                     currentSeason = seasonToLoad,
                     initialSeasonIndex = (seasonToLoad - 1).coerceAtLeast(0),
                     initialEpisodeIndex = if (reentry) {
@@ -929,7 +932,7 @@ class DetailsViewModel @Inject constructor(
                     hasAlternateAnimeStructure = (availableAnimeStructure != null),
                     totalSeasons = resolvedTotalSeasons,
                     currentSeason = resolvedCurrentSeason,
-                    episodes = resolvedEpisodes,
+                    episodes = episodesForDisplay(resolvedEpisodes),
                     initialSeasonIndex = initialSeasonIndex,
                     genres = genreNames,
                     language = languageName,
@@ -1210,7 +1213,7 @@ class DetailsViewModel @Inject constructor(
                             val shouldUseEpisodeTarget = !hasExplicitEpisodeTarget &&
                                 (state.playLabel.isNullOrBlank() || state.playLabel == context.getString(R.string.play_start_s1e1))
                             state.copy(
-                                episodes = decoratedEpisodes,
+                                episodes = episodesForDisplay(decoratedEpisodes),
                                 episodePlaybackProgress = playbackProgress,
                                 initialEpisodeIndex = initialEpisodeIndex,
                                 playSeason = if (shouldUseEpisodeTarget) {
@@ -1469,11 +1472,11 @@ class DetailsViewModel @Inject constructor(
             }
             _uiState.value = _uiState.value.copy(
                 currentSeason = seasonNumber,
-                episodes = decorated,
+                episodes = episodesForDisplay(decorated),
                 episodePlaybackProgress = emptyMap(),
                 isSeasonLoading = false
             )
-            refreshEpisodePlaybackProgress(decorated)
+            refreshEpisodePlaybackProgress(episodesForDisplay(decorated))
             prefetchAdjacentSeasons(currentMediaId, seasonNumber, _uiState.value.totalSeasons)
             return
         }
@@ -1524,11 +1527,11 @@ class DetailsViewModel @Inject constructor(
                     // Re-check after the watched-status fetch so a superseded request never overwrites
                     if (seasonLoadRequestedSeason != seasonNumber) return@launch
                     _uiState.value = _uiState.value.copy(
-                        episodes = decoratedEpisodes,
+                        episodes = episodesForDisplay(decoratedEpisodes),
                         currentSeason = seasonNumber,
                         isSeasonLoading = false
                     )
-                    refreshEpisodePlaybackProgress(decoratedEpisodes)
+                    refreshEpisodePlaybackProgress(episodesForDisplay(decoratedEpisodes))
                     prefetchAdjacentSeasons(currentMediaId, seasonNumber, _uiState.value.totalSeasons)
                 } else {
                     _uiState.value = _uiState.value.copy(
@@ -1646,6 +1649,11 @@ class DetailsViewModel @Inject constructor(
             displaySeason = displaySeason,
         )
     }
+
+    /** Details rails show released episodes by default; unknown dates remain visible. */
+    private fun episodesForDisplay(episodes: List<Episode>): List<Episode> =
+        if (showUnairedEpisodes) episodes else
+            EpisodeAvailability.filterAiredForDisplay(episodes, airDate = { it.airDate })
 
     fun toggleWatched(episodeIndex: Int? = null) {
         val currentItem = _uiState.value.item ?: return
