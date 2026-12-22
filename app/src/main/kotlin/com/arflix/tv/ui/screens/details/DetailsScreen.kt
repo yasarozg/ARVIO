@@ -353,7 +353,6 @@ fun DetailsScreen(
     var showSeasonContextMenu by remember { mutableStateOf(false) }
     var contextMenuSeason by remember { mutableIntStateOf(1) }
     var seasonSelectDownAtMs by remember { mutableLongStateOf(0L) }
-    var ignoreFirstResumeRefresh by remember(mediaType, mediaId, initialSeason, initialEpisode) { mutableStateOf(true) }
     val currentUiState = rememberUpdatedState(uiState)
 
     fun requestFastAutoPlay(
@@ -447,11 +446,10 @@ fun DetailsScreen(
     DisposableEffect(lifecycleOwner, mediaType, mediaId) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                if (ignoreFirstResumeRefresh) {
-                    ignoreFirstResumeRefresh = false
-                } else {
-                    viewModel.refreshAfterPlayerReturn()
-                }
+                // Details is already resumed when this observer is installed.
+                // The first real ON_RESUME is therefore the return from Player;
+                // refreshAfterPlayerReturn() itself guards initial loading.
+                viewModel.refreshAfterPlayerReturn()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -540,6 +538,12 @@ fun DetailsScreen(
             val state = currentUiState.value
             val currentEpIdx = currentEpisodeIndex.value
             val selectedEp = selectedEpisodeIn(state, currentSelectedEpisodeIdentity.value)
+                ?: state.episodes.firstOrNull {
+                    it.tmdbSeasonNumber == state.playTmdbSeason &&
+                        it.tmdbEpisodeNumber == state.playTmdbEpisode &&
+                        state.episodePlaybackProgress.containsKey(it.identity)
+                }
+                ?: state.episodes.getOrNull(currentEpIdx)
             // While a post-idle sync runs the play target may still be the stale one.
             if (idx in 0..1 && !viewModel.canStartPlayback(state.idleSyncRevision)) Unit
             else if (idx == currentListButtonIndex.value) viewModel.openListPicker() else when (idx) {
@@ -1008,21 +1012,32 @@ fun DetailsScreen(
             } else {
                 uiState.item?.let { item ->
                     val selectedEpisode = selectedEpisodeIn(uiState, selectedEpisodeIdentity)
+                        ?: uiState.episodes.firstOrNull {
+                            it.tmdbSeasonNumber == uiState.playTmdbSeason &&
+                                it.tmdbEpisodeNumber == uiState.playTmdbEpisode &&
+                                uiState.episodePlaybackProgress.containsKey(it.identity)
+                        }
+                        ?: uiState.episodes.getOrNull(currentEpisodeIndex.value)
                     val selectedProgress = selectedEpisode?.let {
                         uiState.episodePlaybackProgress[it.identity]
                     }
                     val effectivePlayLabel = if (uiState.isSyncingProgress) {
                         context.getString(R.string.syncing_progress)
                     } else selectedEpisode?.let { episode ->
-                        context.getString(
-                            if (selectedProgress != null) {
-                                R.string.continue_season_episode
-                            } else {
-                                R.string.play_season_episode
-                            },
-                            episode.seasonNumber,
-                            episode.episodeNumber
-                        )
+                        if (selectedProgress != null) {
+                            context.getString(
+                                R.string.continue_season_episode_at,
+                                episode.seasonNumber,
+                                episode.episodeNumber,
+                                formatDetailsResumeTime(selectedProgress.positionMs / 1_000L)
+                            )
+                        } else {
+                            context.getString(
+                                R.string.play_season_episode,
+                                episode.seasonNumber,
+                                episode.episodeNumber
+                            )
+                        }
                     } ?: uiState.playLabel
                     DetailsContent(
                         item = item,
@@ -2379,6 +2394,9 @@ internal fun DetailsContent(
                 } else {
                     item.isWatched
                 }
+                val selectedProgress = episodes.getOrNull(episodeIndex)?.let { episode ->
+                    episodePlaybackProgress[episode.identity]
+                }
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2394,7 +2412,8 @@ internal fun DetailsContent(
                             icon = Icons.Default.PlayArrow,
                             text = playButtonLabel,
                             isPrimary = true,
-                            isFocused = focusSectionForUi == FocusSection.BUTTONS && buttonIndex == 0
+                            isFocused = focusSectionForUi == FocusSection.BUTTONS && buttonIndex == 0,
+                            alwaysShowLabel = selectedProgress != null
                         )
                     }
                     Box(modifier = Modifier.clickable { onButtonClick(1) }) {
@@ -3966,7 +3985,8 @@ private fun PremiumActionButton(
     isFocused: Boolean,
     isPrimary: Boolean = false,
     isIconOnly: Boolean = false,
-    isActive: Boolean = false
+    isActive: Boolean = false,
+    alwaysShowLabel: Boolean = false
 ) {
     val shape = RoundedCornerShape(12.dp)
     val density = LocalDensity.current
@@ -3981,7 +4001,7 @@ private fun PremiumActionButton(
     val collapsedPadding = 0.dp
     val labelSpacing = 8.dp
     val labelExtraWidth = 6.dp
-    val showLabel = isFocused && text.isNotBlank()
+    val showLabel = (isFocused || alwaysShowLabel) && text.isNotBlank()
 
     val labelWidthPx = remember(text, density) {
         if (text.isBlank()) 0 else {
@@ -4987,6 +5007,18 @@ private fun bookmarkIcon(saved: Boolean, isYouTubeVideo: Boolean) = when {
     isYouTubeVideo -> Icons.Default.FavoriteBorder
     saved -> Icons.Default.Bookmark
     else -> Icons.Default.BookmarkBorder
+}
+
+private fun formatDetailsResumeTime(seconds: Long): String {
+    val total = seconds.coerceAtLeast(0L)
+    val hours = total / 3_600L
+    val minutes = (total % 3_600L) / 60L
+    val remainder = total % 60L
+    return if (hours > 0L) {
+        "%d:%02d:%02d".format(hours, minutes, remainder)
+    } else {
+        "%d:%02d".format(minutes, remainder)
+    }
 }
 
 /** Phones are tapped, not clicked: reword the English "Click to ..." source rows on touch. */

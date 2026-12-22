@@ -32,7 +32,6 @@ internal fun episodePlaybackProgress(
         .mapNotNull { entry ->
             val episode = episodeByCanonicalCoordinates[entry.season to entry.episode]
                 ?: return@mapNotNull null
-            if (episode.isWatched) return@mapNotNull null
 
             val positionSeconds = normalizeStoredSeconds(entry.position_seconds)
             val durationSeconds = normalizeStoredSeconds(entry.duration_seconds)

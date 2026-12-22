@@ -26,7 +26,7 @@ class EpisodePlaybackProgressTest {
     }
 
     @Test
-    fun watchedEpisodeDoesNotExposePartialProgress() {
+    fun incompleteLocalProgressWinsOverStaleWatchedBadge() {
         val watched = episode.copy(isWatched = true)
 
         val result = episodePlaybackProgress(
@@ -35,7 +35,7 @@ class EpisodePlaybackProgressTest {
             history = listOf(history(progress = 0.5f, position = 1_200, duration = 2_400)),
         )
 
-        assertThat(result).isEmpty()
+        assertThat(result[watched.identity]?.percent).isEqualTo(50)
     }
 
     @Test
